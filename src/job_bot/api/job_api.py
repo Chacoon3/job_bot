@@ -61,11 +61,41 @@ def _fallback_greenhouse_board(company_name: str) -> GreenhouseBoard:
     )
 
 
+def _parse_keywords(value: str | None) -> list[str]:
+    """Normalize a comma-separated keyword query parameter."""
+    return list(
+        dict.fromkeys(
+            keyword.strip().casefold() for keyword in (value or "").split(",") if keyword.strip()
+        )
+    )
+
+
+def _keyword_relevance_score(job: JobEntrySchema, keywords: list[str]) -> float:
+    """Return the share of distinct keywords found in any searchable job field."""
+    if not keywords:
+        return 0.0
+    searchable_fields = (job.company_name, job.job_title, job.jd_summary)
+    normalized_fields = tuple(field.casefold() for field in searchable_fields)
+    matched_keyword_count = sum(
+        any(keyword in field for field in normalized_fields) for keyword in keywords
+    )
+    return matched_keyword_count / len(keywords)
+
+
 @router.get("/")
 def get_company_jobs(
     session: Annotated[Session, Depends(get_session)],
     limit: Annotated[int, Query(ge=1, le=100)] = 10,
     company_names: Annotated[str | None, Query()] = None,
+    keywords: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Case-insensitive keywords to find in company name, job title, or job "
+                "description summary, separated by commas."
+            )
+        ),
+    ] = None,
     posted_after: Annotated[
         date | None,
         Query(description="Only return jobs posted on or after this UTC date."),
@@ -81,6 +111,9 @@ def get_company_jobs(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="company_names is empty"
         )
+    normalized_keywords = _parse_keywords(keywords)
+    if keywords is not None and not normalized_keywords:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="keywords is empty")
 
     if company_names_list:
         boards_by_token: dict[str, GreenhouseBoard] = {}
@@ -111,7 +144,7 @@ def get_company_jobs(
     effective_posted_after = posted_after or (date.today() - timedelta(days=30))
     posted_after_at = datetime.combine(effective_posted_after, time.min, tzinfo=UTC)
     service = GreenhouseJobSyncService(session)
-    jobs = []
+    scored_jobs: list[tuple[float, JobEntrySchema]] = []
     for board in boards:
         try:
             entries = service.pull_company_job_entries(
@@ -121,17 +154,23 @@ def get_company_jobs(
         except (httpx.HTTPError, ValueError):
             # One unavailable Greenhouse board should not hide the others.
             continue
-        jobs.extend(
-            JobEntrySchema.from_orm_model(job)
-            for job in entries
-            if job is not None
-            and job.date_posted is not None
-            and job.date_posted >= posted_after_at
-        )
+        for job in entries:
+            if job is None or job.date_posted is None or job.date_posted < posted_after_at:
+                continue
+            job_schema = JobEntrySchema.from_orm_model(job)
+            relevance_score = _keyword_relevance_score(job_schema, normalized_keywords)
+            if not normalized_keywords or relevance_score > 0:
+                scored_jobs.append((relevance_score, job_schema))
 
-    return sorted(
-        jobs, key=lambda job: job.date_posted or datetime.min.replace(tzinfo=UTC), reverse=True
-    )[:limit]
+    ranked_jobs = sorted(
+        scored_jobs,
+        key=lambda scored_job: (
+            scored_job[0],
+            scored_job[1].date_posted or datetime.min.replace(tzinfo=UTC),
+        ),
+        reverse=True,
+    )
+    return [job for _, job in ranked_jobs[:limit]]
 
 
 @router.post("/apply")

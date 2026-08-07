@@ -39,6 +39,19 @@ def _job(title: str, posted_at: datetime) -> Job:
     )
 
 
+def _searchable_job(
+    title: str,
+    posted_at: datetime,
+    *,
+    company_name: str = "Acme",
+    jd_summary: str = "Example job",
+) -> Job:
+    job = _job(title, posted_at)
+    job.company_name = company_name
+    job.jd_summary = jd_summary
+    return job
+
+
 def test_get_company_jobs_fetches_named_boards_filters_and_sorts(monkeypatch) -> None:
     session = DummySession()
     now = datetime.now(UTC)
@@ -140,3 +153,70 @@ def test_get_company_jobs_rejects_an_empty_company_names_filter() -> None:
 
     assert response.status_code == 400
     assert response.json()["detail"] == "company_names is empty"
+
+
+def test_get_company_jobs_matches_any_keyword_in_any_searchable_field(monkeypatch) -> None:
+    session = DummySession([_board("jobs")])
+    now = datetime.now(UTC)
+
+    class FakeService:
+        def __init__(self, _session) -> None:
+            return
+
+        def pull_company_job_entries(self, _token, **_kwargs):
+            return [
+                _searchable_job("Data Engineer", now - timedelta(days=2)),
+                _searchable_job("Designer", now, company_name="Python Labs"),
+                _searchable_job(
+                    "Python Data Engineer",
+                    now - timedelta(days=3),
+                    jd_summary="Build distributed systems",
+                ),
+                _searchable_job("Accountant", now, jd_summary="Prepare financial reports"),
+            ]
+
+    app.dependency_overrides[dependencies.get_session] = lambda: session
+    monkeypatch.setattr(job_api, "GreenhouseJobSyncService", FakeService)
+    try:
+        response = TestClient(app).get(
+            "/api/job/",
+            params={"keywords": "DATA,python,distributed"},
+        )
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 200
+    assert [job["job_title"] for job in response.json()] == [
+        "Python Data Engineer",
+        "Designer",
+        "Data Engineer",
+    ]
+
+
+def test_keyword_relevance_score_measures_distinct_keyword_coverage() -> None:
+    job = job_api.JobEntrySchema.from_orm_model(
+        _searchable_job(
+            "Python Engineer",
+            datetime.now(UTC),
+            company_name="Python Labs",
+            jd_summary="Build distributed systems",
+        )
+    )
+
+    assert (
+        job_api._keyword_relevance_score(
+            job, job_api._parse_keywords("python, distributed, missing, PYTHON")
+        )
+        == 2 / 3
+    )
+
+
+def test_get_company_jobs_rejects_an_empty_keywords_filter() -> None:
+    app.dependency_overrides[dependencies.get_session] = lambda: DummySession()
+    try:
+        response = TestClient(app).get("/api/job/", params={"keywords": " , "})
+    finally:
+        app.dependency_overrides.clear()
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "keywords is empty"
