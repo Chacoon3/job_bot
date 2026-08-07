@@ -7,7 +7,7 @@ from typing import TypeVar
 
 from sqlalchemy import Select, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
 from job_bot.db.greenhouse_models import GreenhouseBoard
@@ -49,8 +49,8 @@ def _build_company_name_filter(company_name: str) -> ColumnElement[bool]:
     )
 
 
-async def upsert_boards(
-    session: AsyncSession,
+def upsert_boards(
+    session: Session,
     boards: Iterable[DiscoveredBoard],
     *,
     batch_size: int = DEFAULT_UPSERT_BATCH_SIZE,
@@ -110,14 +110,14 @@ async def upsert_boards(
             for board in batch
         ]
 
-        await session.execute(upsert_statement, values)
+        session.execute(upsert_statement, values)
         processed += len(values)
 
     return processed
 
 
-async def list_boards(
-    session: AsyncSession,
+def list_boards(
+    session: Session,
     *,
     token: str | None = None,
     company_name: str | None = None,
@@ -190,13 +190,13 @@ async def list_boards(
 
     rows = (
         (
-            await session.execute(
+            session.execute(
                 statement.order_by(ordering, GreenhouseBoard.id.asc()).limit(limit).offset(offset)
             )
         )
         .scalars()
         .all()
     )
-    total = len((await session.execute(count_statement)).scalars().all())
+    total = len(session.execute(count_statement).scalars().all())
 
     return rows, total

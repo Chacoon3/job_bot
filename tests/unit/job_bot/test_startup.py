@@ -44,9 +44,8 @@ os._exit(0)
     assert result.stdout.strip() == ""
 
 
-def test_main_uses_selector_event_loop_for_async_psycopg_on_windows(monkeypatch) -> None:
+def test_main_uses_playwright_compatible_default_event_loop(monkeypatch) -> None:
     run_server = Mock()
-    monkeypatch.setattr(job_bot.main.sys, "platform", "win32")
     monkeypatch.setattr(job_bot.main.uvicorn, "run", run_server)
 
     job_bot.main.main()
@@ -57,5 +56,5 @@ def test_main_uses_selector_event_loop_for_async_psycopg_on_windows(monkeypatch)
         port=8080,
         reload=False,
         log_config=None,
-        loop=job_bot.main.asyncio.SelectorEventLoop,
+        loop="auto",
     )

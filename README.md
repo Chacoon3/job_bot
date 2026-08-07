@@ -72,8 +72,9 @@ attempt becomes retryable (default: 3600 seconds).
 python -m job_bot.main
 ```
 
-On Windows, use this entry point rather than invoking `uvicorn` directly. It
-selects the event loop required by psycopg's asynchronous PostgreSQL driver.
+The application uses synchronous SQLAlchemy database sessions, allowing Uvicorn
+to select the native event loop on every platform. On Windows this selects the
+Proactor event loop required for Playwright subprocesses.
 
 ## OpenTelemetry
 

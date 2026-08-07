@@ -1,13 +1,12 @@
 from __future__ import annotations
 
-import asyncio
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from job_bot.db import database
-from job_bot.db.database import TimedAsyncSession, create_database_engine, create_session_factory
+from job_bot.db.database import TimedSession, create_database_engine, create_session_factory
 
 
 def test_session_factory_tracks_commit_execution_time(monkeypatch) -> None:
@@ -17,12 +16,12 @@ def test_session_factory_tracks_commit_execution_time(monkeypatch) -> None:
     session = create_session_factory(engine)()
 
     try:
-        assert isinstance(session, TimedAsyncSession)
-        monkeypatch.setattr(AsyncSession, "commit", AsyncMock())
-        asyncio.run(session.commit())
+        assert isinstance(session, TimedSession)
+        monkeypatch.setattr(Session, "commit", Mock())
+        session.commit()
     finally:
-        asyncio.run(session.close())
-        asyncio.run(engine.dispose())
+        session.close()
+        engine.dispose()
 
     logger.info.assert_called_once()
     (event,) = logger.info.call_args.args
@@ -36,16 +35,16 @@ def test_session_factory_tracks_commit_execution_time(monkeypatch) -> None:
 def test_session_tracks_failed_transaction_time(monkeypatch) -> None:
     logger = Mock()
     monkeypatch.setattr(database, "logger", logger)
-    session = TimedAsyncSession()
+    session = TimedSession()
     failure = RuntimeError("commit failed")
 
-    async def fail_commit(_: AsyncSession) -> None:
+    def fail_commit(_: Session) -> None:
         raise failure
 
-    monkeypatch.setattr(AsyncSession, "commit", fail_commit)
+    monkeypatch.setattr(Session, "commit", fail_commit)
 
     with pytest.raises(RuntimeError) as exc_info:
-        asyncio.run(session.commit())
+        session.commit()
 
     assert exc_info.value is failure
     logger.info.assert_called_once_with(

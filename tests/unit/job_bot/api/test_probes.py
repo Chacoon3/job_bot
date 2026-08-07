@@ -10,7 +10,7 @@ def test_health_reports_component_statuses(monkeypatch) -> None:
     session = SimpleNamespace()
     app.dependency_overrides[dependencies.get_session] = lambda: session
 
-    async def healthy_database(received_session):
+    def healthy_database(received_session):
         return {"status": "healthy"}
 
     monkeypatch.setattr(probe_api, "_check_database", healthy_database)
@@ -34,7 +34,7 @@ def test_health_returns_503_when_a_component_is_unhealthy(monkeypatch) -> None:
     session = SimpleNamespace()
     app.dependency_overrides[dependencies.get_session] = lambda: session
 
-    async def healthy_database(received_session):
+    def healthy_database(received_session):
         return {"status": "healthy"}
 
     monkeypatch.setattr(probe_api, "_check_database", healthy_database)

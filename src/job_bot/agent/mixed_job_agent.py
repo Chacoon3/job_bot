@@ -18,7 +18,7 @@ from langgraph.runtime import Runtime
 from playwright.async_api import Playwright
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 from structlog import get_logger
 
 from job_bot.applier.greenhouse_applier import GreenHouseFiller
@@ -49,11 +49,9 @@ def _page_inspections_cache_key(
     return _page_inspections_key(url, version)
 
 
-async def _load_page_inspections(
-    session: AsyncSession, url: str, version: str
-) -> list[PageInspection]:
+def _load_page_inspections(session: Session, url: str, version: str) -> list[PageInspection]:
     records = (
-        await session.scalars(
+        session.scalars(
             select(JobPageInspection)
             .join(Job)
             .where(Job.url == url, JobPageInspection.version == version)
@@ -63,14 +61,14 @@ async def _load_page_inspections(
     return [PageInspection.model_validate(record.inspection) for record in records]
 
 
-async def _save_page_inspections(
-    session: AsyncSession,
+def _save_page_inspections(
+    session: Session,
     url: str,
     version: str,
     inspections: list[PageInspection],
 ) -> None:
     try:
-        job = await session.scalar(select(Job).where(Job.url == url))
+        job = session.scalar(select(Job).where(Job.url == url))
         if job is None:
             job = Job(
                 job_title=url[:512],
@@ -80,7 +78,7 @@ async def _save_page_inspections(
                 jd_summary="",
             )
             session.add(job)
-            await session.flush()
+            session.flush()
 
         session.add_all(
             JobPageInspection(
@@ -91,10 +89,10 @@ async def _save_page_inspections(
             )
             for page_index, inspection in enumerate(inspections)
         )
-        await session.commit()
+        session.commit()
         AppRedisCache.delete(_page_inspections_key(url, version))
     except Exception:
-        await session.rollback()
+        session.rollback()
         raise
 
 
@@ -114,13 +112,13 @@ class _AgentContext(BaseModel):
     model: Runnable[LanguageModelInput, AIMessage] | None = None
 
 
-async def inspect_page(url: str, session: AsyncSession) -> list[PageInspection]:
+async def inspect_page(url: str, session: Session) -> list[PageInspection]:
     model = settings().JOB_BOT_LLM_MODEL
     if not model:
         raise RuntimeError("Environment variable JOB_BOT_LLM_MODEL is not set.")
 
     version = schema_string_key(url + model, PageInspection)
-    cached_inspections = await _load_page_inspections(session, url, version)
+    cached_inspections = _load_page_inspections(session, url, version)
     if cached_inspections:
         return cached_inspections
 
@@ -172,7 +170,7 @@ async def inspect_page(url: str, session: AsyncSession) -> list[PageInspection]:
         )
 
     inspections = [inspection]
-    await _save_page_inspections(session, url, version, inspections)
+    _save_page_inspections(session, url, version, inspections)
     return inspections
 
 

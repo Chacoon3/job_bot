@@ -4,7 +4,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from job_bot.api.dependencies import get_session, require_browser_automation
 from job_bot.applier.flow import (
@@ -59,9 +59,9 @@ class LoadJobQuery(BaseModel):
 
 
 @router.post("/jobs/load")
-async def load_jobs(
+def load_jobs(
     query: LoadJobQuery,
-    session: Annotated[AsyncSession, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session)],
     _browser_enabled: Annotated[None, Depends(require_browser_automation)] = None,
 ) -> list[JobEntrySchema]:
     job_provider = LLMJobProvider(
@@ -72,7 +72,7 @@ async def load_jobs(
     jobs = job_provider.provide()
     jobs = [job.model_copy(update={"source": "llm"}) for job in jobs]
     records = [job.to_orm_model() for job in jobs]
-    await batched_upsert(
+    batched_upsert(
         session,
         Job,
         (
@@ -98,7 +98,7 @@ async def load_jobs(
             Job.updated_at,
         ],
     )
-    await session.commit()
+    session.commit()
 
     return jobs
 

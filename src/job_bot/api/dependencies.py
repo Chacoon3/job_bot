@@ -1,26 +1,26 @@
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import Iterator
 from functools import lru_cache
 
 from fastapi import HTTPException, status
-from sqlalchemy.ext.asyncio import async_sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 from job_bot.config import settings
-from job_bot.db.database import TimedAsyncSession, create_database_engine, create_session_factory
+from job_bot.db.database import TimedSession, create_database_engine, create_session_factory
 
 
 @lru_cache(maxsize=1)
-def _get_session_factory() -> async_sessionmaker[TimedAsyncSession]:
+def _get_session_factory() -> sessionmaker[TimedSession]:
     return create_session_factory(create_database_engine())
 
 
-async def get_session() -> AsyncIterator[TimedAsyncSession]:
+def get_session() -> Iterator[TimedSession]:
     session = _get_session_factory()()
     try:
         yield session
     finally:
-        await session.close()
+        session.close()
 
 
 def require_browser_automation() -> None:

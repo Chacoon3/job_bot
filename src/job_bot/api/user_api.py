@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from job_bot.api.dependencies import get_session
 from job_bot.config import settings
@@ -246,11 +246,11 @@ def _response(record: ORMUser) -> UserResponse:
 
 
 @router.get("/{user_id}")
-async def read_user(
+def read_user(
     user_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session)],
 ) -> UserResponse:
-    record = await get_user_by_id(session, user_id)
+    record = get_user_by_id(session, user_id)
     if record is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -263,7 +263,7 @@ async def read_user(
 async def create_user(
     supplement: Annotated[UserSupplement, Depends(_supplement_from_form)],
     resume: Annotated[UploadFile, File(description="PDF or Word resume, up to 10 MiB")],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session)],
 ) -> UserResponse:
     """Create or replace a user based on the resume's email address."""
     return await _upsert_user_from_upload(
@@ -278,10 +278,10 @@ async def replace_existing_user(
     user_id: UUID,
     supplement: Annotated[UserSupplement, Depends(_supplement_from_form)],
     resume: Annotated[UploadFile, File(description="PDF or Word resume, up to 10 MiB")],
-    session: Annotated[AsyncSession, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session)],
 ) -> UserResponse:
     """Replace a user identified by its immutable identifier."""
-    if await get_user_by_id(session, user_id) is None:
+    if get_user_by_id(session, user_id) is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
@@ -298,7 +298,7 @@ async def _upsert_user_from_upload(
     *,
     supplement: UserSupplement,
     resume: UploadFile,
-    session: AsyncSession,
+    session: Session,
     user_id: UUID | None = None,
 ) -> UserResponse:
     filename = Path(resume.filename or "resume").name
@@ -326,29 +326,29 @@ async def _upsert_user_from_upload(
         "resume_filename": filename,
         "resume_sha256": hashlib.sha256(content).hexdigest(),
     }
-    record = await (
+    record = (
         replace_user_record(session, user_id=user_id, **values)
         if user_id is not None
         else upsert_user(session, **values)
     )
     if record is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    await session.commit()
-    await session.refresh(record)
+    session.commit()
+    session.refresh(record)
     return _response(record)
 
 
 @router.delete("/{user_id}")
-async def remove_user(
+def remove_user(
     user_id: UUID,
-    session: Annotated[AsyncSession, Depends(get_session)],
+    session: Annotated[Session, Depends(get_session)],
 ) -> UserResponse:
-    record = await delete_user(session, user_id)
+    record = delete_user(session, user_id)
     if record is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="User not found",
         )
     response = _response(record)
-    await session.commit()
+    session.commit()
     return response

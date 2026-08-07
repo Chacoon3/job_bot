@@ -19,10 +19,10 @@ class DummySession:
     def __init__(self) -> None:
         self.committed = False
 
-    async def commit(self) -> None:
+    def commit(self) -> None:
         self.committed = True
 
-    async def refresh(self, _record: object) -> None:
+    def refresh(self, _record: object) -> None:
         return
 
 
@@ -158,7 +158,7 @@ def test_get_user_returns_the_current_user(monkeypatch, mapped_record) -> None:
     user_id = uuid4()
     session = DummySession()
     app.dependency_overrides[dependencies.get_session] = lambda: session
-    monkeypatch.setattr(user, "get_user_by_id", AsyncMock(return_value=_record(user_id)))
+    monkeypatch.setattr(user, "get_user_by_id", Mock(return_value=_record(user_id)))
 
     response = TestClient(app).get(f"/api/user/{user_id}")
 
@@ -172,7 +172,7 @@ def test_get_user_returns_the_current_user(monkeypatch, mapped_record) -> None:
 
 def test_get_user_returns_not_found(monkeypatch) -> None:
     app.dependency_overrides[dependencies.get_session] = lambda: DummySession()
-    monkeypatch.setattr(user, "get_user_by_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(user, "get_user_by_id", Mock(return_value=None))
 
     response = TestClient(app).get(f"/api/user/{uuid4()}")
 
@@ -193,7 +193,7 @@ def test_update_user_replaces_current_data(monkeypatch, mapped_record) -> None:
         }
     )
 
-    async def fake_upsert(received_session, **kwargs):
+    def fake_upsert(received_session, **kwargs):
         captured.update(session=received_session, **kwargs)
         record = _record(user_id)
         for field_name, value in kwargs["user"].model_dump(mode="json").items():
@@ -202,7 +202,7 @@ def test_update_user_replaces_current_data(monkeypatch, mapped_record) -> None:
         return record
 
     app.dependency_overrides[dependencies.get_session] = lambda: session
-    monkeypatch.setattr(user, "get_user_by_id", AsyncMock(return_value=_record(user_id)))
+    monkeypatch.setattr(user, "get_user_by_id", Mock(return_value=_record(user_id)))
     monkeypatch.setattr(user, "_llm_extract_user", AsyncMock(return_value=extracted))
     monkeypatch.setattr(
         user,
@@ -235,7 +235,7 @@ def test_create_user_upserts_by_extracted_email(monkeypatch, mapped_record) -> N
     session = DummySession()
     captured: dict[str, object] = {}
 
-    async def fake_upsert(received_session, **kwargs):
+    def fake_upsert(received_session, **kwargs):
         captured.update(session=received_session, **kwargs)
         return _record(generated_user_id)
 
@@ -265,7 +265,7 @@ def test_update_user_returns_not_found_when_id_does_not_exist(monkeypatch) -> No
     session = DummySession()
     user_id = uuid4()
     app.dependency_overrides[dependencies.get_session] = lambda: session
-    monkeypatch.setattr(user, "get_user_by_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(user, "get_user_by_id", Mock(return_value=None))
 
     response = TestClient(app).put(
         f"/api/user/{user_id}",
@@ -288,7 +288,7 @@ def test_delete_user_permanently_deletes_by_id(monkeypatch, mapped_record) -> No
     session = DummySession()
     captured: dict[str, object] = {}
 
-    async def fake_delete(received_session, received_user_id):
+    def fake_delete(received_session, received_user_id):
         captured.update(session=received_session, user_id=received_user_id)
         return _record(user_id)
 

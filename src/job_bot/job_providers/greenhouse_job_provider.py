@@ -1,5 +1,5 @@
 from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session
 
 from job_bot.data.schemas import JobEntrySchema
 from job_bot.db.job_models import Job
@@ -13,14 +13,14 @@ class GreenHouseJobProvider(JobProvider):
 
     def __init__(
         self,
-        session: AsyncSession,
+        session: Session,
     ) -> None:
         self.session = session
 
-    async def provide(self) -> list[JobEntrySchema]:
+    def provide(self) -> list[JobEntrySchema]:
         jobs = (
             (
-                await self.session.execute(
+                self.session.execute(
                     select(Job)
                     .where(Job.source == GREENHOUSE_SOURCE)
                     .order_by(

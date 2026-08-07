@@ -37,7 +37,7 @@ def test_apply_returns_prior_success_without_running_browser(monkeypatch) -> Non
         calls.update(session=received_session, **kwargs)
         return ApplicationRunResult(attempt, False, "already_succeeded")
 
-    async def fake_get_user(*_args):
+    def fake_get_user(*_args):
         return SimpleNamespace(id=user_id)
 
     monkeypatch.setattr(job_api, "get_user_by_email", fake_get_user)
@@ -86,7 +86,7 @@ def test_apply_reports_an_attempt_already_in_progress(monkeypatch) -> None:
     async def fake_run(*_args, **_kwargs):
         return ApplicationRunResult(attempt, False, "in_progress")
 
-    async def fake_get_user(*_args):
+    def fake_get_user(*_args):
         return SimpleNamespace(id=uuid4())
 
     monkeypatch.setattr(job_api, "get_user_by_email", fake_get_user)
