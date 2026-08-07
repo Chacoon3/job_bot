@@ -16,7 +16,7 @@ def canonical_email(email: str) -> str:
 def user_from_record(record: ORMUser) -> User:
     """Build the Pydantic domain model from its ORM representation."""
     return User.model_validate(
-        {field_name: getattr(record, field_name) for field_name in User.model_fields}
+        {field_name: getattr(record, field_name) for field_name in User.model_fields()}
     )
 
 

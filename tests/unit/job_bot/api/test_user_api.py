@@ -66,6 +66,18 @@ def _supplement() -> user.UserSupplement:
     )
 
 
+@pytest.fixture
+def mapped_record(monkeypatch) -> None:
+    """Keep API tests isolated from transaction-layer ORM mapping."""
+    monkeypatch.setattr(
+        user,
+        "user_from_record",
+        lambda record: User.model_validate(
+            {field_name: getattr(record, field_name) for field_name in User.model_fields}
+        ),
+    )
+
+
 def test_extract_user_uploads_resume_and_merges_authoritative_answers(monkeypatch) -> None:
     client = Mock()
     client.files.create = AsyncMock(return_value=SimpleNamespace(id="file-resume"))
@@ -142,13 +154,13 @@ def test_user_cache_key_covers_every_extraction_input(monkeypatch) -> None:
     assert len({base, changed_resume, changed_supplement}) == 3
 
 
-def test_get_user_returns_the_current_user(monkeypatch) -> None:
+def test_get_user_returns_the_current_user(monkeypatch, mapped_record) -> None:
     user_id = uuid4()
     session = DummySession()
     app.dependency_overrides[dependencies.get_session] = lambda: session
     monkeypatch.setattr(user, "get_user_by_id", AsyncMock(return_value=_record(user_id)))
 
-    response = TestClient(app).get(f"/apiv1/user/{user_id}")
+    response = TestClient(app).get(f"/api/user/{user_id}")
 
     app.dependency_overrides.clear()
 
@@ -162,14 +174,14 @@ def test_get_user_returns_not_found(monkeypatch) -> None:
     app.dependency_overrides[dependencies.get_session] = lambda: DummySession()
     monkeypatch.setattr(user, "get_user_by_id", AsyncMock(return_value=None))
 
-    response = TestClient(app).get(f"/apiv1/user/{uuid4()}")
+    response = TestClient(app).get(f"/api/user/{uuid4()}")
 
     app.dependency_overrides.clear()
 
     assert response.status_code == 404
 
 
-def test_update_user_replaces_current_data(monkeypatch) -> None:
+def test_update_user_replaces_current_data(monkeypatch, mapped_record) -> None:
     user_id = uuid4()
     session = DummySession()
     captured: dict[str, object] = {}
@@ -191,7 +203,7 @@ def test_update_user_replaces_current_data(monkeypatch) -> None:
 
     app.dependency_overrides[dependencies.get_session] = lambda: session
     monkeypatch.setattr(user, "get_user_by_id", AsyncMock(return_value=_record(user_id)))
-    monkeypatch.setattr(user, "_extract_user", AsyncMock(return_value=extracted))
+    monkeypatch.setattr(user, "_llm_extract_user", AsyncMock(return_value=extracted))
     monkeypatch.setattr(
         user,
         "replace_user_record",
@@ -199,7 +211,7 @@ def test_update_user_replaces_current_data(monkeypatch) -> None:
     )
 
     response = TestClient(app).put(
-        f"/apiv1/user/{user_id}",
+        f"/api/user/{user_id}",
         data={
             "authorized_to_work": "yes",
             "requires_sponsorship": "no",
@@ -218,7 +230,7 @@ def test_update_user_replaces_current_data(monkeypatch) -> None:
     assert session.committed is True
 
 
-def test_create_user_upserts_by_extracted_email(monkeypatch) -> None:
+def test_create_user_upserts_by_extracted_email(monkeypatch, mapped_record) -> None:
     generated_user_id = uuid4()
     session = DummySession()
     captured: dict[str, object] = {}
@@ -228,11 +240,11 @@ def test_create_user_upserts_by_extracted_email(monkeypatch) -> None:
         return _record(generated_user_id)
 
     app.dependency_overrides[dependencies.get_session] = lambda: session
-    monkeypatch.setattr(user, "_extract_user", AsyncMock(return_value=_user()))
+    monkeypatch.setattr(user, "_llm_extract_user", AsyncMock(return_value=_user()))
     monkeypatch.setattr(user, "upsert_user", fake_upsert)
 
     response = TestClient(app).post(
-        "/apiv1/user",
+        "/api/user",
         data={
             "authorized_to_work": "yes",
             "requires_sponsorship": "no",
@@ -256,7 +268,7 @@ def test_update_user_returns_not_found_when_id_does_not_exist(monkeypatch) -> No
     monkeypatch.setattr(user, "get_user_by_id", AsyncMock(return_value=None))
 
     response = TestClient(app).put(
-        f"/apiv1/user/{user_id}",
+        f"/api/user/{user_id}",
         data={
             "authorized_to_work": "yes",
             "requires_sponsorship": "no",
@@ -271,7 +283,7 @@ def test_update_user_returns_not_found_when_id_does_not_exist(monkeypatch) -> No
     assert session.committed is False
 
 
-def test_delete_user_permanently_deletes_by_id(monkeypatch) -> None:
+def test_delete_user_permanently_deletes_by_id(monkeypatch, mapped_record) -> None:
     user_id = uuid4()
     session = DummySession()
     captured: dict[str, object] = {}
@@ -283,7 +295,7 @@ def test_delete_user_permanently_deletes_by_id(monkeypatch) -> None:
     app.dependency_overrides[dependencies.get_session] = lambda: session
     monkeypatch.setattr(user, "delete_user", fake_delete)
 
-    response = TestClient(app).delete(f"/apiv1/user/{user_id}")
+    response = TestClient(app).delete(f"/api/user/{user_id}")
 
     app.dependency_overrides.clear()
 
