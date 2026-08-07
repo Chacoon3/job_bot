@@ -128,7 +128,7 @@ def agent_infer_interactive_element_answer(
     return result["structured_output"].answers if result["structured_output"] else []
 
 
-def agent_infer_application_status(
+def agent_infer_post_application_status(
     model: BaseChatModel, tools: list[BaseTool]
 ) -> Literal["success", "failure", "unknown"]:
     """

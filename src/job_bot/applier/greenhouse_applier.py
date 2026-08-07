@@ -7,8 +7,8 @@ from structlog import get_logger
 from structlog.contextvars import bind_contextvars, unbind_contextvars
 
 from job_bot.agent.application_agent import (
-    agent_infer_application_status,
     agent_infer_interactive_element_answer,
+    agent_infer_post_application_status,
 )
 from job_bot.agent.applier import BaseApplier
 from job_bot.agent.dropdown_regulator import get_dropdown_regulator_by_field_key
@@ -429,7 +429,7 @@ class GreenHouseFiller(BaseApplier):
 
             self.submit(submit_button)
 
-            llm_inferred_status = agent_infer_application_status(
+            llm_inferred_status = agent_infer_post_application_status(
                 OpenAILLMProvider().get_model(), build_greenhouse_tools(browser_session, "read")
             )
 
