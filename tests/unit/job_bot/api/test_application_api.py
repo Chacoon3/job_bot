@@ -33,7 +33,7 @@ def test_apply_returns_prior_success_without_running_browser(monkeypatch) -> Non
     )
     calls: dict[str, object] = {}
 
-    async def fake_run(received_session, **kwargs):
+    def fake_run(received_session, **kwargs):
         calls.update(session=received_session, **kwargs)
         return ApplicationRunResult(attempt, False, "already_succeeded")
 
@@ -45,7 +45,7 @@ def test_apply_returns_prior_success_without_running_browser(monkeypatch) -> Non
     monkeypatch.setattr(job_api, "run_application_once", fake_run)
     monkeypatch.setattr(
         job_api,
-        "async_playwright",
+        "sync_playwright",
         lambda: (_ for _ in ()).throw(AssertionError("browser must not start")),
     )
     app.dependency_overrides[dependencies.get_session] = lambda: session
@@ -83,7 +83,7 @@ def test_apply_reports_an_attempt_already_in_progress(monkeypatch) -> None:
         job_url="https://example.com/jobs/1",
     )
 
-    async def fake_run(*_args, **_kwargs):
+    def fake_run(*_args, **_kwargs):
         return ApplicationRunResult(attempt, False, "in_progress")
 
     def fake_get_user(*_args):

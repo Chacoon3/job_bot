@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -177,12 +177,12 @@ def complete_application_attempt(
     return attempt
 
 
-async def run_application_once(
+def run_application_once(
     session: Session,
     *,
     user_id: UUID,
     job_url: str,
-    operation: Callable[[], Awaitable[None]],
+    operation: Callable[[], None],
     job_id: UUID | None = None,
 ) -> ApplicationRunResult:
     """Reserve, execute, and durably complete one idempotent application."""
@@ -199,7 +199,7 @@ async def run_application_once(
 
     attempt_id = reservation.attempt.attempt_id
     try:
-        await operation()
+        operation()
     except Exception as exc:
         complete_application_attempt(session, attempt_id, status="failed", error=exc)
         session.commit()

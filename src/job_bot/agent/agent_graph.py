@@ -44,7 +44,7 @@ class _Runtime(BaseModel):
     tool_registry: dict[str, BaseTool] = Field(default_factory=dict)
 
 
-async def _act(state: _State, runtime: Runtime[_Runtime]) -> _State:
+def _act(state: _State, runtime: Runtime[_Runtime]) -> _State:
     """
     Performs an action in the application process.
 
@@ -60,11 +60,11 @@ async def _act(state: _State, runtime: Runtime[_Runtime]) -> _State:
     # current state and runtime.
     # This could involve interacting with the browser session, sending messages to the model, etc.
 
-    msg = await runtime.context.model_with_browser_tools.ainvoke(state.messages)
+    msg = runtime.context.model_with_browser_tools.invoke(state.messages)
     return _State(messages=[msg], call_count=1)
 
 
-async def _use_tool(
+def _use_tool(
     state: _State,
     runtime: Runtime[_Runtime],
 ) -> _State:
@@ -87,7 +87,7 @@ async def _use_tool(
             )
         else:
             try:
-                result = await tool.ainvoke(tool_call["args"])
+                result = tool.invoke(tool_call["args"])
                 get_logger().info(
                     "Tool executed successfully.",
                     tool_name=tool_call["name"],
@@ -121,7 +121,7 @@ async def _use_tool(
     )
 
 
-async def _evaluate(state: _State, runtime: Runtime[_Runtime]) -> _State:
+def _evaluate(state: _State, runtime: Runtime[_Runtime]) -> _State:
     """
     Translates the model output to structured data for the form fields.
 
@@ -135,7 +135,7 @@ async def _evaluate(state: _State, runtime: Runtime[_Runtime]) -> _State:
     if not state.messages:
         raise RuntimeError("Agent state contains no messages.")
     structured = runtime.context.model.with_structured_output(state.structured_output_type)
-    msg: BaseModel = await structured.ainvoke(
+    msg: BaseModel = structured.invoke(
         state.messages
         + [
             HumanMessage(

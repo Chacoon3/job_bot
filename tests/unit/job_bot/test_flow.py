@@ -1,21 +1,20 @@
-import asyncio
 from types import SimpleNamespace
 
 from job_bot.applier.flow import apply_job
 from job_bot.data.schemas import EducationDegree, JobEntrySchema, User
 
 
-class FakeAsyncPlaywrightContext:
+class FakeSyncPlaywrightContext:
     def __init__(self) -> None:
         self.entered = False
         self.exited = False
         self.playwright = SimpleNamespace()
 
-    async def __aenter__(self) -> SimpleNamespace:
+    def __enter__(self) -> SimpleNamespace:
         self.entered = True
         return self.playwright
 
-    async def __aexit__(self, exc_type, exc, tb) -> bool:
+    def __exit__(self, exc_type, exc, tb) -> bool:
         self.exited = True
         return False
 
@@ -30,10 +29,10 @@ class FakeBrowserSession:
         self.stopped = False
         FakeBrowserSession.created.append(self)
 
-    async def start(self) -> None:
+    def start(self) -> None:
         self.started = True
 
-    async def stop(self) -> None:
+    def stop(self) -> None:
         self.stopped = True
 
 
@@ -49,13 +48,13 @@ class FakeAgent:
     def __init__(self) -> None:
         self.payload: dict[str, object] | None = None
 
-    async def ainvoke(self, payload: dict[str, object]) -> dict[str, object]:
+    def invoke(self, payload: dict[str, object]) -> dict[str, object]:
         self.payload = payload
         return {"status": "applied"}
 
 
 def test_apply_job_fills_fields_and_submits(monkeypatch) -> None:
-    playwright_context = FakeAsyncPlaywrightContext()
+    playwright_context = FakeSyncPlaywrightContext()
     fake_agent = FakeAgent()
     captured_create_agent: dict[str, object] = {}
 
@@ -63,7 +62,7 @@ def test_apply_job_fills_fields_and_submits(monkeypatch) -> None:
         captured_create_agent.update(kwargs)
         return fake_agent
 
-    monkeypatch.setattr("job_bot.applier.flow.async_playwright", lambda: playwright_context)
+    monkeypatch.setattr("job_bot.applier.flow.sync_playwright", lambda: playwright_context)
     monkeypatch.setattr("job_bot.applier.flow.BrowserSession", FakeBrowserSession)
     monkeypatch.setattr("job_bot.applier.flow.build_browser_tools", lambda session: ["fake-tool"])
     monkeypatch.setattr("job_bot.applier.flow.OpenAILLMProvider", FakeModelProvider)
@@ -101,7 +100,7 @@ def test_apply_job_fills_fields_and_submits(monkeypatch) -> None:
         summary="Senior backend engineer",
     )
 
-    result = asyncio.run(apply_job(job.url, candidate))
+    result = apply_job(job.url, candidate)
 
     browser_session = FakeBrowserSession.created[-1]
 

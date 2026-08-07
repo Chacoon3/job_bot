@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 import random
+import time
 from enum import StrEnum
 from functools import cache
 from typing import Annotated
@@ -10,7 +10,7 @@ from langchain.messages import AIMessage, AnyMessage, HumanMessage, SystemMessag
 from langgraph.graph import END, StateGraph, add_messages
 from langgraph.graph.state import START, CompiledStateGraph
 from langgraph.runtime import Runtime
-from playwright.async_api import async_playwright
+from playwright.sync_api import sync_playwright
 from pydantic import BaseModel
 from structlog import get_logger
 
@@ -50,7 +50,7 @@ class JobAppState(BaseModel):
 
 
 @log_upon_exit
-async def init(state: JobAppState, runtime: Runtime[JobAgentContext]) -> dict:
+def init(state: JobAppState, runtime: Runtime[JobAgentContext]) -> dict:
     if runtime.context.browser_session is None:
         raise RuntimeError("A started browser session must be provided in the agent context.")
 
@@ -70,8 +70,8 @@ async def init(state: JobAppState, runtime: Runtime[JobAgentContext]) -> dict:
 
 
 @log_upon_exit
-async def act(state: JobAppState, runtime: Runtime[JobAgentContext]) -> dict:
-    resp = await runtime.context.model.ainvoke(state.messages)
+def act(state: JobAppState, runtime: Runtime[JobAgentContext]) -> dict:
+    resp = runtime.context.model.invoke(state.messages)
     return JobAppState(
         messages=[resp],
         action_count=state.action_count + 1,
@@ -80,7 +80,7 @@ async def act(state: JobAppState, runtime: Runtime[JobAgentContext]) -> dict:
 
 
 @log_upon_exit
-async def evaluate(
+def evaluate(
     state: JobAppState,
     runtime: Runtime[JobAgentContext],
 ) -> dict:
@@ -89,7 +89,7 @@ async def evaluate(
         message for message in state.messages if not isinstance(message, SystemMessage)
     ]
 
-    result = await evaluator.ainvoke(
+    result = evaluator.invoke(
         [
             SystemMessage(
                 content=(
@@ -105,7 +105,7 @@ async def evaluate(
 
 
 @log_upon_exit
-async def use_tool(
+def use_tool(
     state: JobAppState,
     runtime: Runtime[JobAgentContext],
 ) -> dict:
@@ -125,7 +125,7 @@ async def use_tool(
         )
 
     for tool_call in last_message.tool_calls:
-        await asyncio.sleep(random.random())
+        time.sleep(random.random())
         tool = tool_registry.get(tool_call["name"])
         if tool is None:
             result = f"Unsupported tool: {tool_call['name']}"
@@ -136,7 +136,7 @@ async def use_tool(
             )
         else:
             try:
-                result = await tool.ainvoke(tool_call["args"])
+                result = tool.invoke(tool_call["args"])
                 get_logger().info(
                     "Tool executed successfully.",
                     tool_name=tool_call["name"],
@@ -236,7 +236,7 @@ def build_applier_agent() -> CompiledStateGraph:
     return graph.compile()
 
 
-async def apply_for_job(
+def apply_for_job(
     job_url: str,
     profile: User,
     resume: UploadableFile,
@@ -244,15 +244,15 @@ async def apply_for_job(
 ):
     agent = build_applier_agent()
 
-    async with async_playwright() as playwright:
-        async with BrowserSession(playwright=playwright, headless=False) as session:
+    with sync_playwright() as playwright:
+        with BrowserSession(playwright=playwright, headless=False) as session:
             session.state["resume"] = resume
             browser_tools = build_browser_tools(session)
             model = model_provider.get_model().bind_tools(browser_tools)
             context = JobAgentContext(
                 job_url=job_url, browser_session=session, browser_tools=browser_tools, model=model
             )
-            return await agent.ainvoke(
+            return agent.invoke(
                 JobAppState(
                     job_url=job_url,
                     messages=[],

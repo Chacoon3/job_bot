@@ -32,7 +32,7 @@ def _browser_tool(context: JobAgentContext, name: str) -> BaseTool:
     return tool
 
 
-async def tool_call_node(
+def tool_call_node(
     state: JobAgentState,
     runtime: Runtime[JobAgentContext],
 ) -> dict[str, object]:
@@ -47,13 +47,13 @@ async def tool_call_node(
         tool = registry.get(tool_call["name"])
         if tool is None:
             raise ValueError(f"Tool call '{tool_call['name']}' is not supported")
-        observation = await tool.ainvoke(tool_call["args"])
+        observation = tool.invoke(tool_call["args"])
         content = observation if isinstance(observation, str) else json.dumps(observation)
         tool_messages.append(ToolMessage(content=content, tool_call_id=tool_call["id"]))
     return {"messages": tool_messages}
 
 
-async def open_job_page(
+def open_job_page(
     state: JobAgentState,
     runtime: Runtime[JobAgentContext],
 ) -> dict[str, object]:
@@ -65,15 +65,15 @@ async def open_job_page(
     if not state.job_url:
         raise RuntimeError("No job URL was supplied.")
 
-    await session.start()
-    response = await session.page().goto(state.job_url, wait_until="domcontentloaded")
+    session.start()
+    response = session.page().goto(state.job_url, wait_until="domcontentloaded")
     status = response.status if response is not None else "unknown"
     return {
         "messages": [AIMessage(content=f"Navigated to {state.job_url}; HTTP status: {status}.")]
     }
 
 
-async def infer_page_type(
+def infer_page_type(
     state: JobAgentState,
     runtime: Runtime[JobAgentContext],
 ) -> dict[str, object]:
@@ -83,12 +83,12 @@ async def infer_page_type(
     if model is None:
         raise RuntimeError("Model is not initialized in the runtime context.")
 
-    inspection = await _browser_tool(
+    inspection = _browser_tool(
         runtime.context,
         "browser_inspect_page",
-    ).ainvoke({"frame_index": 0})
+    ).invoke({"frame_index": 0})
     structured = model.with_structured_output(PageTypeClassification)
-    classification = await structured.ainvoke(
+    classification = structured.invoke(
         [
             SystemMessage(
                 content=(
@@ -114,7 +114,7 @@ async def infer_page_type(
     }
 
 
-async def infer_application_stage(
+def infer_application_stage(
     state: JobAgentState,
     _runtime: Runtime[JobAgentContext],
 ) -> dict[str, object]:
@@ -135,7 +135,7 @@ async def infer_application_stage(
     return {"application_stage": expected_stage}
 
 
-async def complete_page(
+def complete_page(
     state: JobAgentState,
     runtime: Runtime[JobAgentContext],
 ) -> dict[str, object]:
@@ -177,7 +177,7 @@ async def complete_page(
         ),
     }
     bound_model = model.bind_tools(tools, parallel_tool_calls=False)
-    response = await bound_model.ainvoke(
+    response = bound_model.invoke(
         [
             SystemMessage(
                 content=(

@@ -8,16 +8,16 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from langchain_community.tools import BaseTool, tool
-from playwright.async_api import Page, expect
+from playwright.sync_api import Page, expect
 
 from job_bot.config import settings
 from job_bot.data.schemas import DropdownOption, DropdownSnapshot, FormField, PageInspection
-from job_bot.openai_client import get_async_openai_client
+from job_bot.openai_client import get_openai_client
 from job_bot.utils.browser_tools import BrowserSession, Locator
 from job_bot.utils.caching import AppRedisCache
 
 
-async def fill_text_field(
+def fill_text_field(
     locator: Locator,
     value: str,
     canonicalizer: Callable[[str], str] | None = None,
@@ -32,26 +32,26 @@ async def fill_text_field(
             retained strings before verification. Use it when the page may
             reformat a semantically equivalent value, such as a phone number.
     """
-    count = await locator.count()
+    count = locator.count()
     if count != 1:
         raise LookupError(f"Expected exactly one text field, found {count}")
 
-    await locator.wait_for(state="visible", timeout=5000)
+    locator.wait_for(state="visible", timeout=5000)
 
-    if not await locator.is_enabled():
+    if not locator.is_enabled():
         raise ValueError("Text field is disabled")
 
-    if not await locator.is_editable():
+    if not locator.is_editable():
         raise ValueError("Text field is not editable")
 
-    await locator.click()
-    await locator.press("ControlOrMeta+A")
-    await locator.press("Backspace")
+    locator.click()
+    locator.press("ControlOrMeta+A")
+    locator.press("Backspace")
     for character in value:
-        await locator.press_sequentially(character, delay=random.randint(35, 110))
-    await locator.press("Tab")  # Trigger blur/change.
+        locator.press_sequentially(character, delay=random.randint(35, 110))
+    locator.press("Tab")  # Trigger blur/change.
 
-    actual = await locator.input_value()
+    actual = locator.input_value()
     expected_comparison = canonicalizer(value) if canonicalizer else value
     actual_comparison = canonicalizer(actual) if canonicalizer else actual
     if actual_comparison != expected_comparison:
@@ -96,7 +96,7 @@ class AmbiguousOptionError(DropdownError):
     pass
 
 
-async def extract_dropdown_options(
+def extract_dropdown_options(
     page: Page,
     dropdown: Locator,
     *,
@@ -114,34 +114,34 @@ async def extract_dropdown_options(
         A snapshot describing the dropdown kind, available options, and
         associated listbox. An autocomplete may initially contain no options.
     """
-    count = await dropdown.count()
+    count = dropdown.count()
 
     if count != 1:
         raise DropdownError(f"Expected exactly one dropdown, found {count}")
 
-    await dropdown.wait_for(state="visible", timeout=timeout)
+    dropdown.wait_for(state="visible", timeout=timeout)
 
-    if not await dropdown.is_enabled():
+    if not dropdown.is_enabled():
         raise DropdownError("Dropdown is disabled")
 
-    tag = await dropdown.evaluate("element => element.tagName.toLowerCase()")
+    tag = dropdown.evaluate("element => element.tagName.toLowerCase()")
 
     if tag == "select":
-        return await _extract_native_options(dropdown)
+        return _extract_native_options(dropdown)
 
-    role = await dropdown.get_attribute("role")
+    role = dropdown.get_attribute("role")
 
     if role != "combobox":
         raise DropdownError(f"Expected select or combobox, found tag={tag!r}, role={role!r}")
 
-    return await _extract_custom_options(
+    return _extract_custom_options(
         page,
         dropdown,
         timeout=timeout,
     )
 
 
-async def _extract_native_options(
+def _extract_native_options(
     dropdown: Locator,
 ) -> DropdownSnapshot:
     """Read options from a native select.
@@ -150,7 +150,7 @@ async def _extract_native_options(
         dropdown: A locator for one native ``select`` element already checked
             for visibility and enabled state.
     """
-    raw = await dropdown.locator("option").evaluate_all(
+    raw = dropdown.locator("option").evaluate_all(
         """
         options => options.map((option, index) => ({
             index,
@@ -170,7 +170,7 @@ async def _extract_native_options(
     )
 
 
-async def _extract_custom_options(
+def _extract_custom_options(
     page: Page,
     dropdown: Locator,
     *,
@@ -183,16 +183,16 @@ async def _extract_custom_options(
         dropdown: A locator for one enabled ARIA ``combobox``.
         timeout: Maximum milliseconds for each open and visibility wait.
     """
-    await dropdown.click(timeout=timeout)
+    dropdown.click(timeout=timeout)
 
-    await expect(dropdown).to_have_attribute(
+    expect(dropdown).to_have_attribute(
         "aria-expanded",
         "true",
         timeout=timeout,
     )
 
     # Greenhouse/React Select adds aria-controls only after opening.
-    listbox_id = await dropdown.get_attribute("aria-controls")
+    listbox_id = dropdown.get_attribute("aria-controls")
 
     if not listbox_id:
         raise DropdownError("Opened combobox does not expose aria-controls")
@@ -200,12 +200,12 @@ async def _extract_custom_options(
     # json.dumps creates a safely quoted CSS attribute value.
     listbox = page.locator(f'[role="listbox"][id={json.dumps(listbox_id)}]')
 
-    if await listbox.count() != 1:
+    if listbox.count() != 1:
         raise DropdownError(f"Could not uniquely resolve listbox {listbox_id!r}")
 
-    await expect(listbox).to_be_visible(timeout=timeout)
+    expect(listbox).to_be_visible(timeout=timeout)
 
-    options = await _read_custom_options(listbox)
+    options = _read_custom_options(listbox)
 
     if not options:
         # For example, Location (City) needs a query before options exist.
@@ -226,13 +226,13 @@ async def _extract_custom_options(
     )
 
 
-async def _read_custom_options(listbox: Locator) -> list[DropdownOption]:
+def _read_custom_options(listbox: Locator) -> list[DropdownOption]:
     """Convert the current ARIA options within a listbox into model objects.
 
     Args:
         listbox: A locator for the visible ``role=listbox`` container.
     """
-    raw = await listbox.get_by_role("option").evaluate_all(
+    raw = listbox.get_by_role("option").evaluate_all(
         """
         options => options.map((option, index) => {
             const ariaSelected = option.getAttribute("aria-selected");
@@ -267,7 +267,7 @@ async def _read_custom_options(listbox: Locator) -> list[DropdownOption]:
     return [DropdownOption(**item) for item in raw]
 
 
-async def select_dropdown_option(
+def select_dropdown_option(
     page: Page,
     dropdown: Locator,
     option_label: str,
@@ -289,24 +289,24 @@ async def select_dropdown_option(
             specific query such as city, state, and country.
         timeout: Maximum milliseconds for each dropdown state or option wait.
     """
-    snapshot = await extract_dropdown_options(
+    snapshot = extract_dropdown_options(
         page,
         dropdown,
         timeout=timeout,
     )
 
     if snapshot.kind == "autocomplete" and not snapshot.options:
-        await dropdown.press("ControlOrMeta+A")
-        await dropdown.press("Backspace")
-        await dropdown.press_sequentially(
+        dropdown.press("ControlOrMeta+A")
+        dropdown.press("Backspace")
+        dropdown.press_sequentially(
             query or option_label,
             delay=random.randint(35, 110),
         )
 
         listbox_locator = page.locator(f'[role="listbox"][id={json.dumps(snapshot.listbox_id)}]')
         options_locator = listbox_locator.get_by_role("option")
-        await expect(options_locator.nth(0)).to_be_visible(timeout=timeout)
-        snapshot.options = await _read_custom_options(listbox_locator)
+        expect(options_locator.nth(0)).to_be_visible(timeout=timeout)
+        snapshot.options = _read_custom_options(listbox_locator)
 
     if not snapshot.options:
         raise OptionNotFoundError("Dropdown has no options")
@@ -343,7 +343,7 @@ async def select_dropdown_option(
 
     listbox_locator = page.locator(f'[role="listbox"][id={json.dumps(snapshot.listbox_id)}]')
 
-    await expect(listbox_locator).to_be_visible(timeout=timeout)
+    expect(listbox_locator).to_be_visible(timeout=timeout)
 
     if match.element_id:
         # Attribute selector avoids having to CSS-escape the ID.
@@ -354,14 +354,14 @@ async def select_dropdown_option(
         # nth() counts only elements with role="option", unlike :nth-child().
         option_locator = listbox_locator.get_by_role("option").nth(match.index)
 
-    await expect(option_locator).to_be_visible(timeout=timeout)
-    await expect(option_locator).to_be_enabled(timeout=timeout)
+    expect(option_locator).to_be_visible(timeout=timeout)
+    expect(option_locator).to_be_enabled(timeout=timeout)
 
-    await option_locator.click(timeout=timeout)
+    option_locator.click(timeout=timeout)
 
     # React Select normally closes the listbox after selection.
-    await expect(listbox_locator).to_be_hidden(timeout=timeout)
-    await expect(dropdown).to_have_attribute(
+    expect(listbox_locator).to_be_hidden(timeout=timeout)
+    expect(dropdown).to_have_attribute(
         "aria-expanded",
         "false",
         timeout=timeout,
@@ -432,7 +432,7 @@ def _infer_field_key(field: dict[str, Any]) -> str:
     return "unknown"
 
 
-async def inspect_page(page: Page) -> PageInspection:
+def inspect_page(page: Page) -> PageInspection:
     """Inspect interactive controls in the active Playwright page.
 
     The browser computes DOM- and accessibility-derived facts in one pass.  No
@@ -446,7 +446,7 @@ async def inspect_page(page: Page) -> PageInspection:
     Returns:
         Validated metadata for every discovered interactive control.
     """
-    raw_fields = await page.evaluate(
+    raw_fields = page.evaluate(
         r"""
         async () => {
           const clean = value => (value || '').replace(/\s+/g, ' ').trim();
@@ -626,7 +626,7 @@ def _dropdown_option_cache_key(
 
 
 @AppRedisCache.cached(key_builder=_dropdown_option_cache_key, ttl=60 * 60 * 24 * 7)
-async def llm_infer_correct_dropdown_option(
+def llm_infer_correct_dropdown_option(
     page: Page,
     locator: Locator,
     expected_value: str,
@@ -643,9 +643,9 @@ async def llm_infer_correct_dropdown_option(
     Returns:
         The label of the inferred option, or None if no match could be found.
     """
-    model = get_async_openai_client()
-    dropdown_options = await extract_dropdown_options(page, locator)
-    resp = await model.responses.create(
+    model = get_openai_client()
+    dropdown_options = extract_dropdown_options(page, locator)
+    resp = model.responses.create(
         model=settings().JOB_BOT_LLM_MODEL,
         input=[
             {
@@ -692,11 +692,13 @@ def build_greenhouse_tools(
 
     @tool(
         name_or_callable="browser_read_page",
-        description="Read visible text from the current page. Specify max_chars to truncate the result.",
+        description=(
+            "Read visible text from the current page. Specify max_chars to truncate the result."
+        ),
     )
-    async def browser_read_page(max_chars: int = 20_000) -> str:
+    def browser_read_page(max_chars: int = 20_000) -> str:
         """Read visible text from the current page, truncated to max_chars."""
-        text = await browser_session.page().locator("body").inner_text()
+        text = browser_session.page().locator("body").inner_text()
         return text[:max_chars]
 
     @tool(
@@ -706,8 +708,8 @@ def build_greenhouse_tools(
             "interactive form fields, including their accessible names, types, "
         ),
     )
-    async def inspect_page_tool() -> PageInspection:
-        return await inspect_page(browser_session.page())
+    def inspect_page_tool() -> PageInspection:
+        return inspect_page(browser_session.page())
 
     @tool(
         name_or_callable="fill_text_field",
@@ -715,15 +717,16 @@ def build_greenhouse_tools(
             "Fill a text field identified by its accessible name with the given value. "
             "The accessible name is the label or aria-label of the field. "
             "This tool will locate the field, fill it with the value, and verify that "
-            "the value was retained. If the field is not found or not editable, it will raise an error."
+            "the value was retained. If the field is not found or not editable, it will "
+            "raise an error."
         ),
     )
-    async def fill_text_field_tool(
+    def fill_text_field_tool(
         accessible_name: str,
         value: str,
     ) -> None:
         locator = locate_by_accessible_name(browser_session.page(), accessible_name)
-        await fill_text_field(locator, value)
+        fill_text_field(locator, value)
 
     if mode == "read":
         return [inspect_page_tool, browser_read_page]

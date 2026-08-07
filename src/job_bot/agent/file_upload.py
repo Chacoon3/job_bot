@@ -4,12 +4,12 @@ from os import PathLike
 from pathlib import Path
 from typing import TypeAlias
 
-from playwright.async_api import (
+from playwright.sync_api import (
     Locator,
     Page,
 )
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-from playwright.async_api import (
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import (
     expect,
 )
 
@@ -42,7 +42,7 @@ def _as_playwright_file(file: FileSource) -> str | dict[str, str | bytes]:
     return str(path)
 
 
-async def click_and_upload_file(
+def click_and_upload_file(
     page: Page,
     upload_trigger: Locator,
     file: FileSource,
@@ -62,23 +62,23 @@ async def click_and_upload_file(
 
     playwright_file = _as_playwright_file(file)
 
-    await expect(upload_trigger).to_be_visible(timeout=timeout)
-    await expect(upload_trigger).to_be_enabled(timeout=timeout)
+    expect(upload_trigger).to_be_visible(timeout=timeout)
+    expect(upload_trigger).to_be_enabled(timeout=timeout)
 
     try:
-        async with page.expect_file_chooser(timeout=timeout) as chooser_info:
-            await upload_trigger.click(timeout=timeout)
+        with page.expect_file_chooser(timeout=timeout) as chooser_info:
+            upload_trigger.click(timeout=timeout)
 
-        chooser = await chooser_info.value
+        chooser = chooser_info.value
     except PlaywrightTimeoutError as exc:
         raise FileChooserNotOpenedError(
             "The upload trigger did not open a native file chooser"
         ) from exc
 
-    await chooser.set_files(playwright_file, timeout=timeout)
+    chooser.set_files(playwright_file, timeout=timeout)
 
 
-async def upload_greenhouse_resume(
+def upload_greenhouse_resume(
     page: Page,
     file: FileSource,
     *,
@@ -88,7 +88,7 @@ async def upload_greenhouse_resume(
     resume_input = page.locator('input[type="file"]#resume')
     attach_button = resume_input.locator("xpath=preceding-sibling::button[1]")
 
-    await click_and_upload_file(
+    click_and_upload_file(
         page,
         attach_button,
         file,
@@ -96,7 +96,7 @@ async def upload_greenhouse_resume(
     )
 
 
-async def upload_greenhouse_cover_letter(
+def upload_greenhouse_cover_letter(
     page: Page,
     file: FileSource,
     *,
@@ -106,7 +106,7 @@ async def upload_greenhouse_cover_letter(
     cover_letter_input = page.locator('input[type="file"]#cover_letter')
     attach_button = cover_letter_input.locator("xpath=preceding-sibling::button[1]")
 
-    await click_and_upload_file(
+    click_and_upload_file(
         page,
         attach_button,
         file,

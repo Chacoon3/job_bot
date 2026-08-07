@@ -19,9 +19,9 @@ def create_agent(**kwargs: Any) -> Any:
     return import_module("langchain.agents").create_agent(**kwargs)
 
 
-def async_playwright() -> Any:
+def sync_playwright() -> Any:
     """Load Playwright only when a browser-backed request starts."""
-    return import_module("playwright.async_api").async_playwright()
+    return import_module("playwright.sync_api").sync_playwright()
 
 
 def BrowserSession(*args: Any, **kwargs: Any) -> Any:  # pylint: disable=invalid-name
@@ -164,11 +164,11 @@ def find_jobs(query: JobQuery) -> list[JobEntrySchema]:
     return list(structured.jobs)
 
 
-async def apply_job(job_url: str, candidate: User) -> dict[str, object]:
+def apply_job(job_url: str, candidate: User) -> dict[str, object]:
     """Run one browser-agent application attempt in an isolated browser context."""
-    async with async_playwright() as playwright:
+    with sync_playwright() as playwright:
         session = BrowserSession(playwright=playwright, headless=False)
-        await session.start()
+        session.start()
 
         try:
             tools = build_browser_tools(session)
@@ -211,19 +211,19 @@ async def apply_job(job_url: str, candidate: User) -> dict[str, object]:
                 "only when a valid local resume file path is explicitly available in the "
                 "profile or task context. Review the completed form before submitting."
             )
-            return await agent.ainvoke(
+            return agent.invoke(
                 {"messages": [_human_message(prompt)]},
             )
         finally:
-            await session.stop()
+            session.stop()
 
 
-async def apply_jobs(query: JobQuery, candidate: User) -> list[ApplicationStatus]:
+def apply_jobs(query: JobQuery, candidate: User) -> list[ApplicationStatus]:
     jobs = find_jobs(query)
     status: list[ApplicationStatus] = []
     for job in jobs:
         try:
-            await apply_job(job.url, candidate)
+            apply_job(job.url, candidate)
         except Exception as exc:
             status.append(
                 ApplicationStatus(

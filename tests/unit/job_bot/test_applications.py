@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 from uuid import uuid4
 
 import pytest
@@ -159,21 +158,19 @@ def test_run_application_once_skips_prior_success(monkeypatch) -> None:
         "reserve_application_attempt",
         Mock(return_value=reservation),
     )
-    operation = AsyncMock()
+    operation = Mock()
     session = Mock()
 
-    result = asyncio.run(
-        run_application_once(
-            session,
-            user_id=uuid4(),
-            job_url="https://example.com/jobs/1",
-            operation=operation,
-        )
+    result = run_application_once(
+        session,
+        user_id=uuid4(),
+        job_url="https://example.com/jobs/1",
+        operation=operation,
     )
 
     assert result.executed is False
     assert result.reason == "already_succeeded"
-    operation.assert_not_awaited()
+    operation.assert_not_called()
     session.commit.assert_called_once_with()
 
 
@@ -188,21 +185,19 @@ def test_run_application_once_records_success(monkeypatch) -> None:
     )
     complete = Mock(return_value=completed)
     monkeypatch.setattr(applications, "complete_application_attempt", complete)
-    operation = AsyncMock()
+    operation = Mock()
     session = Mock()
 
-    result = asyncio.run(
-        run_application_once(
-            session,
-            user_id=uuid4(),
-            job_url="https://example.com/jobs/1",
-            operation=operation,
-        )
+    result = run_application_once(
+        session,
+        user_id=uuid4(),
+        job_url="https://example.com/jobs/1",
+        operation=operation,
     )
 
     assert result.executed is True
     assert result.attempt is completed
-    operation.assert_awaited_once_with()
+    operation.assert_called_once_with()
     complete.assert_called_once_with(session, attempt.attempt_id, status="succeeded")
     assert session.commit.call_count == 2
 
@@ -219,18 +214,16 @@ def test_run_application_once_records_failure_and_reraises(monkeypatch) -> None:
     monkeypatch.setattr(applications, "complete_application_attempt", complete)
     failure = RuntimeError("submission failed")
 
-    async def fail() -> None:
+    def fail() -> None:
         raise failure
 
     session = Mock()
     with pytest.raises(RuntimeError) as exc_info:
-        asyncio.run(
-            run_application_once(
-                session,
-                user_id=uuid4(),
-                job_url="https://example.com/jobs/1",
-                operation=fail,
-            )
+        run_application_once(
+            session,
+            user_id=uuid4(),
+            job_url="https://example.com/jobs/1",
+            operation=fail,
         )
 
     assert exc_info.value is failure

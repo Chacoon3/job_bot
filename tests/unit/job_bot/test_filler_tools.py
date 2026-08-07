@@ -1,7 +1,6 @@
-import asyncio
 import re
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 from job_bot.agent.filler_tools import (
     _dropdown_option_cache_key,
@@ -15,13 +14,13 @@ from job_bot.data.schemas import DropdownSnapshot
 
 
 def test_fill_text_field_accepts_canonical_phone_match() -> None:
-    locator = AsyncMock()
+    locator = Mock()
     locator.count.return_value = 1
     locator.is_enabled.return_value = True
     locator.is_editable.return_value = True
     locator.input_value.return_value = "(301) 742-4626"
 
-    asyncio.run(
+    (
         fill_text_field(
             locator,
             "301-742-4626",
@@ -96,7 +95,7 @@ def test_infer_field_key_only_classifies_resume_file_input_as_attachment() -> No
 
 
 def test_inspect_page_decodes_selected_file_content() -> None:
-    page = AsyncMock()
+    page = Mock()
     page.evaluate.return_value = [
         {
             "tag": "input",
@@ -117,7 +116,7 @@ def test_inspect_page_decodes_selected_file_content() -> None:
         }
     ]
 
-    inspection = asyncio.run(inspect_page(page))
+    inspection = inspect_page(page)
     field = inspection.form_fields[0]
 
     assert field.field_key == "attach_resume_button"
@@ -163,19 +162,19 @@ def test_llm_dropdown_inference_returns_generated_output(monkeypatch) -> None:
         text=object(),
     )
     client = SimpleNamespace(
-        responses=SimpleNamespace(create=AsyncMock(return_value=response)),
+        responses=SimpleNamespace(create=Mock(return_value=response)),
     )
     monkeypatch.setattr(
-        "job_bot.agent.filler_tools.get_async_openai_client",
+        "job_bot.agent.filler_tools.get_openai_client",
         Mock(return_value=client),
     )
     monkeypatch.setattr(
         "job_bot.agent.filler_tools.extract_dropdown_options",
-        AsyncMock(return_value=DropdownSnapshot(kind="autocomplete", options=[])),
+        Mock(return_value=DropdownSnapshot(kind="autocomplete", options=[])),
     )
 
     infer_without_cache = llm_infer_correct_dropdown_option.__wrapped__
-    result = asyncio.run(infer_without_cache(Mock(), Mock(), "New York"))
+    result = infer_without_cache(Mock(), Mock(), "New York")
 
     assert result == "New York, New York, United States"
 
@@ -183,31 +182,31 @@ def test_llm_dropdown_inference_returns_generated_output(monkeypatch) -> None:
 def test_llm_dropdown_inference_converts_none_sentinel(monkeypatch) -> None:
     response = SimpleNamespace(output_text="None")
     client = SimpleNamespace(
-        responses=SimpleNamespace(create=AsyncMock(return_value=response)),
+        responses=SimpleNamespace(create=Mock(return_value=response)),
     )
     monkeypatch.setattr(
-        "job_bot.agent.filler_tools.get_async_openai_client",
+        "job_bot.agent.filler_tools.get_openai_client",
         Mock(return_value=client),
     )
     monkeypatch.setattr(
         "job_bot.agent.filler_tools.extract_dropdown_options",
-        AsyncMock(return_value=DropdownSnapshot(kind="autocomplete", options=[])),
+        Mock(return_value=DropdownSnapshot(kind="autocomplete", options=[])),
     )
 
     infer_without_cache = llm_infer_correct_dropdown_option.__wrapped__
-    result = asyncio.run(infer_without_cache(Mock(), Mock(), "Unknown"))
+    result = infer_without_cache(Mock(), Mock(), "Unknown")
 
     assert result is None
 
 
 def test_select_dropdown_option_queries_an_empty_autocomplete(monkeypatch) -> None:
-    dropdown = AsyncMock()
+    dropdown = Mock()
     page = Mock()
     listbox = Mock()
     options = Mock()
-    option = AsyncMock()
+    option = Mock()
     options.nth.return_value = option
-    options.evaluate_all = AsyncMock(
+    options.evaluate_all = Mock(
         return_value=[
             {
                 "index": 0,
@@ -223,14 +222,14 @@ def test_select_dropdown_option_queries_an_empty_autocomplete(monkeypatch) -> No
     page.locator.return_value = listbox
 
     assertion = SimpleNamespace(
-        to_be_visible=AsyncMock(),
-        to_be_enabled=AsyncMock(),
-        to_be_hidden=AsyncMock(),
-        to_have_attribute=AsyncMock(),
+        to_be_visible=Mock(),
+        to_be_enabled=Mock(),
+        to_be_hidden=Mock(),
+        to_have_attribute=Mock(),
     )
     monkeypatch.setattr(
         "job_bot.agent.filler_tools.extract_dropdown_options",
-        AsyncMock(
+        Mock(
             return_value=DropdownSnapshot(
                 kind="autocomplete",
                 options=[],
@@ -241,7 +240,7 @@ def test_select_dropdown_option_queries_an_empty_autocomplete(monkeypatch) -> No
     )
     monkeypatch.setattr("job_bot.agent.filler_tools.expect", Mock(return_value=assertion))
 
-    asyncio.run(
+    (
         select_dropdown_option(
             page,
             dropdown,
@@ -250,6 +249,6 @@ def test_select_dropdown_option_queries_an_empty_autocomplete(monkeypatch) -> No
         )
     )
 
-    dropdown.press_sequentially.assert_awaited_once()
-    assert dropdown.press_sequentially.await_args.args[0] == "New York, NY, United States"
-    option.click.assert_awaited_once_with(timeout=5_000)
+    dropdown.press_sequentially.assert_called_once()
+    assert dropdown.press_sequentially.call_args.args[0] == "New York, NY, United States"
+    option.click.assert_called_once_with(timeout=5_000)

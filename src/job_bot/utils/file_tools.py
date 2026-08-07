@@ -10,7 +10,7 @@ from job_bot.data.schemas import UploadableFile
 FileContent: TypeAlias = bytes | bytearray | memoryview | BinaryIO
 
 
-async def extract_uploadable_file(uploaded_file: UploadFile | None) -> UploadableFile | None:
+def extract_uploadable_file(uploaded_file: UploadFile | None) -> UploadableFile | None:
     """Convert an uploaded FastAPI file into an application upload value."""
     if not isinstance(uploaded_file, UploadFile):
         return None
@@ -19,7 +19,7 @@ async def extract_uploadable_file(uploaded_file: UploadFile | None) -> Uploadabl
 
     return UploadableFile(
         filename=uploaded_file.filename,
-        content=await uploaded_file.read(),
+        content=uploaded_file.file.read(),
         mime_type=uploaded_file.content_type or "application/octet-stream",
     )
 

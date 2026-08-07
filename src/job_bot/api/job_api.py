@@ -30,9 +30,9 @@ class ApplicationAttemptResponse(BaseModel):
     executed: bool
 
 
-def async_playwright() -> Any:
+def sync_playwright() -> Any:
     """Load Playwright only for browser application requests."""
-    return import_module("playwright.async_api").async_playwright()
+    return import_module("playwright.sync_api").sync_playwright()
 
 
 def GreenHouseFiller(*args: Any, **kwargs: Any) -> Any:  # pylint: disable=invalid-name
@@ -174,7 +174,7 @@ def get_company_jobs(
 
 
 @router.post("/apply")
-async def apply_job(
+def apply_job(
     session: Annotated[Session, Depends(get_session)],
     email: Annotated[str | None, Form()] = None,
     resume: Annotated[UploadFile | None, File()] = None,
@@ -189,14 +189,14 @@ async def apply_job(
             detail="Email is required",
         )
 
-    resume_file = await extract_uploadable_file(resume)
+    resume_file = extract_uploadable_file(resume)
     if not resume_file:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Resume is required",
         )
 
-    cover_letter_file = await extract_uploadable_file(cover_letter)
+    cover_letter_file = extract_uploadable_file(cover_letter)
 
     application_file_set = ApplicationFileSet(
         resume=resume_file,
@@ -217,13 +217,13 @@ async def apply_job(
         )
     user = user_from_record(user_record)
 
-    async def apply() -> None:
-        async with async_playwright() as playwright:
+    def apply() -> None:
+        with sync_playwright() as playwright:
             filler = GreenHouseFiller(playwright, user, job_url, application_file_set)
-            await filler.apply()
+            filler.apply()
 
     try:
-        run = await run_application_once(
+        run = run_application_once(
             session,
             user_id=user_record.id,
             job_url=job_url,

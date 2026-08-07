@@ -1,5 +1,3 @@
-import asyncio
-
 from langchain.chat_models import BaseChatModel
 from langchain.messages import AIMessage, AnyMessage, HumanMessage
 from langchain_core.runnables import RunnableLambda
@@ -34,7 +32,7 @@ def _runtime(model_with_browser_tools: RunnableLambda) -> _Runtime:
 
 
 def test_applier_agent_receives_model_through_runtime_context() -> None:
-    async def invoke_model(messages: list[HumanMessage]) -> AIMessage:
+    def invoke_model(messages: list[HumanMessage]) -> AIMessage:
         assert messages[-1].content == "Fill this field"
         return AIMessage(content="done")
 
@@ -44,7 +42,7 @@ def test_applier_agent_receives_model_through_runtime_context() -> None:
         structured_output_type=_StatusAnswer,
     )
 
-    result = asyncio.run(get_react_agent_with_structured_output().ainvoke(state, context=context))
+    result = get_react_agent_with_structured_output().invoke(state, context=context)
 
     assert result["messages"][-1].content == "done"
     assert result["call_count"] == 1
@@ -54,7 +52,7 @@ def test_applier_agent_executes_each_requested_tool() -> None:
     model_calls = 0
     inspection_calls = 0
 
-    async def invoke_model(messages: list[AnyMessage]) -> AIMessage:
+    def invoke_model(messages: list[AnyMessage]) -> AIMessage:
         nonlocal model_calls
         model_calls += 1
         if model_calls <= 2:
@@ -85,7 +83,7 @@ def test_applier_agent_executes_each_requested_tool() -> None:
         structured_output_type=_StatusAnswer,
     )
 
-    result = asyncio.run(get_react_agent_with_structured_output().ainvoke(state, context=context))
+    result = get_react_agent_with_structured_output().invoke(state, context=context)
 
     assert inspection_calls == 2
     assert result["tool_call_count"] == 2

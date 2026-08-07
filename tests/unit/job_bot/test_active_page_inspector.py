@@ -1,11 +1,10 @@
-import asyncio
-from unittest.mock import AsyncMock
+from unittest.mock import Mock
 
 from job_bot.agent.filler_tools import inspect_page as inspect_active_page
 
 
 def test_inspect_active_page_builds_validated_form_fields() -> None:
-    page = AsyncMock()
+    page = Mock()
     page.evaluate.return_value = [
         {
             "interaction_strategy": "fill",
@@ -72,18 +71,18 @@ def test_inspect_active_page_builds_validated_form_fields() -> None:
         },
     ]
 
-    inspection = asyncio.run(inspect_active_page(page))
+    inspection = inspect_active_page(page)
 
     assert len(inspection.form_fields) == 2
     assert inspection.form_fields[0].field_key == "email"
     assert inspection.form_fields[0].input_type == "email"
     assert inspection.form_fields[1].interaction_strategy == "select_native"
     assert inspection.form_fields[1].options[0].label == "New York"
-    page.evaluate.assert_awaited_once()
+    page.evaluate.assert_called_once()
 
 
 def test_inspect_active_page_identifies_greenhouse_phone_country_combobox() -> None:
-    page = AsyncMock()
+    page = Mock()
     page.evaluate.return_value = [
         {
             "interaction_strategy": "select_combobox",
@@ -115,7 +114,7 @@ def test_inspect_active_page_identifies_greenhouse_phone_country_combobox() -> N
         }
     ]
 
-    inspection = asyncio.run(inspect_active_page(page))
+    inspection = inspect_active_page(page)
     field = inspection.form_fields[0]
 
     assert field.field_key == "phone_country"

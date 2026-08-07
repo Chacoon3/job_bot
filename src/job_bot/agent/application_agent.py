@@ -71,7 +71,7 @@ def _agent_answer_cache_key(
     key_builder=_agent_answer_cache_key,
     ttl=ANSWER_CACHE_TTL_SECONDS,
 )
-async def agent_infer_interactive_element_answer(
+def agent_infer_interactive_element_answer(
     model: BaseChatModel, tools: list[BaseTool], fields: list[FormField], user: User
 ) -> list[FormAnswer]:
     """
@@ -124,11 +124,11 @@ async def agent_infer_interactive_element_answer(
         structured_output_type=AgentInferredFormAnswer,
     )
 
-    result = await get_react_agent_with_structured_output().ainvoke(state, context=runtime)
+    result = get_react_agent_with_structured_output().invoke(state, context=runtime)
     return result["structured_output"].answers if result["structured_output"] else []
 
 
-async def agent_infer_application_status(
+def agent_infer_application_status(
     model: BaseChatModel, tools: list[BaseTool]
 ) -> Literal["success", "failure", "unknown"]:
     """
@@ -155,7 +155,8 @@ async def agent_infer_application_status(
             SystemMessage(
                 content=(
                     "You are a browser automation assistant."
-                    "Your task is to inspect the webpage and determine whether the application was successful or failed."
+                    "Your task is to inspect the webpage and determine whether the "
+                    "application was successful or failed."
                     "Return the status as one of 'success', 'failure', or 'unknown'."
                 )
             ),
@@ -163,5 +164,5 @@ async def agent_infer_application_status(
         structured_output_type=ApplicationStatusAnswer,
     )
 
-    result = await get_react_agent_with_structured_output().ainvoke(state, context=runtime)
+    result = get_react_agent_with_structured_output().invoke(state, context=runtime)
     return result["structured_output"].status if result["structured_output"] else "unknown"

@@ -1,6 +1,5 @@
-import asyncio
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import Mock
 
 import pytest
 
@@ -73,11 +72,11 @@ def test_inspect_page_generates_and_saves_versioned_inspection(monkeypatch) -> N
     session = Mock()
     saved: dict[str, object] = {}
     client = Mock()
-    client.responses.parse = AsyncMock(
+    client.responses.parse = Mock(
         return_value=SimpleNamespace(output_parsed=PageInspection(form_fields=[field]))
     )
     monkeypatch.setattr(
-        "job_bot.agent.mixed_job_agent.get_async_openai_client",
+        "job_bot.agent.mixed_job_agent.get_openai_client",
         lambda: client,
     )
     monkeypatch.setenv("JOB_BOT_LLM_MODEL", "test-model")
@@ -98,7 +97,7 @@ def test_inspect_page_generates_and_saves_versioned_inspection(monkeypatch) -> N
     )
     url = "https://example.com/apply?test=extract"
 
-    inspections = asyncio.run(inspect_page(url, session))
+    inspections = inspect_page(url, session)
 
     assert inspections == [PageInspection(form_fields=[field])]
     assert saved == {
@@ -125,9 +124,9 @@ def test_inspect_page_returns_matching_database_inspections(monkeypatch) -> None
     monkeypatch.setenv("JOB_BOT_LLM_MODEL", "test-model")
     monkeypatch.setattr("job_bot.agent.mixed_job_agent._load_page_inspections", load)
     monkeypatch.setattr("job_bot.agent.mixed_job_agent._save_page_inspections", save)
-    monkeypatch.setattr("job_bot.agent.mixed_job_agent.get_async_openai_client", client_factory)
+    monkeypatch.setattr("job_bot.agent.mixed_job_agent.get_openai_client", client_factory)
 
-    result = asyncio.run(inspect_page(url, session))
+    result = inspect_page(url, session)
 
     assert result == cached
     load.assert_called_once_with(
@@ -140,9 +139,9 @@ def test_inspect_page_returns_matching_database_inspections(monkeypatch) -> None
 def test_inspect_page_rejects_unparsed_response(monkeypatch) -> None:
     session = Mock()
     client = Mock()
-    client.responses.parse = AsyncMock(return_value=SimpleNamespace(output_parsed=None))
+    client.responses.parse = Mock(return_value=SimpleNamespace(output_parsed=None))
     monkeypatch.setattr(
-        "job_bot.agent.mixed_job_agent.get_async_openai_client",
+        "job_bot.agent.mixed_job_agent.get_openai_client",
         lambda: client,
     )
     monkeypatch.setenv("JOB_BOT_LLM_MODEL", "test-model")
@@ -152,22 +151,22 @@ def test_inspect_page_rejects_unparsed_response(monkeypatch) -> None:
     )
 
     with pytest.raises(RuntimeError, match="Unexpected page inspection response type"):
-        asyncio.run(inspect_page("https://example.com/apply?test=unparsed", session))
+        (inspect_page("https://example.com/apply?test=unparsed", session))
 
 
 def test_agent_flow_runs_greenhouse_filler(monkeypatch) -> None:
-    filler = SimpleNamespace(apply=AsyncMock())
+    filler = SimpleNamespace(apply=Mock())
     user = SimpleNamespace()
     file_set = SimpleNamespace()
     filler_factory = Mock(return_value=filler)
-    sleep = AsyncMock()
+    sleep = Mock()
     monkeypatch.setattr("job_bot.agent.mixed_job_agent.GreenHouseFiller", filler_factory)
-    monkeypatch.setattr("job_bot.agent.mixed_job_agent.asyncio.sleep", sleep)
+    monkeypatch.setattr("job_bot.agent.mixed_job_agent.time.sleep", sleep)
 
     playwright = SimpleNamespace()
     url = "https://example.com/apply"
-    asyncio.run(agent_flow(url, playwright, user, file_set))
+    (agent_flow(url, playwright, user, file_set))
 
     filler_factory.assert_called_once_with(playwright, user, url, file_set)
-    filler.apply.assert_awaited_once_with()
-    sleep.assert_awaited_once_with(30)
+    filler.apply.assert_called_once_with()
+    sleep.assert_called_once_with(30)

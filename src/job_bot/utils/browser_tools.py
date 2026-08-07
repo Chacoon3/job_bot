@@ -5,7 +5,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from langchain_core.tools import BaseTool, tool
-from playwright.async_api import (
+from playwright.sync_api import (
     Browser,
     BrowserContext,
     Frame,
@@ -13,7 +13,7 @@ from playwright.async_api import (
     Page,
     Playwright,
 )
-from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 WaitUntil = Literal["load", "domcontentloaded", "networkidle", "commit"]
 SelectBy = Literal["value", "label", "index"]
@@ -38,32 +38,32 @@ class BrowserSession:
     def started(self) -> bool:
         return self._browser is not None and self._context is not None
 
-    async def start(self, headless: bool | None = None) -> None:
+    def start(self, headless: bool | None = None) -> None:
         if self.started:
             return
 
         if headless is not None:
             self.headless = headless
 
-        self._browser = await self.playwright.chromium.launch(headless=self.headless)
-        self._context = await self._browser.new_context(
+        self._browser = self.playwright.chromium.launch(headless=self.headless)
+        self._context = self._browser.new_context(
             viewport={"width": self.viewport_width, "height": self.viewport_height},
         )
-        self._page = await self._context.new_page()
+        self._page = self._context.new_page()
         self._page.set_default_timeout(self.default_timeout_ms)
 
-    async def stop(self) -> None:
+    def stop(self) -> None:
         context, browser = self._context, self._browser
         self._page = None
         self._context = None
         self._browser = None
 
         if context is not None:
-            await context.close()
+            context.close()
         if browser is not None:
-            await browser.close()
+            browser.close()
 
-    async def ensure_page(self) -> Page:
+    def ensure_page(self) -> Page:
         """Return a usable page, creating one when the context has no open pages."""
         if self._page is not None and not self._page.is_closed():
             return self._page
@@ -78,7 +78,7 @@ class BrowserSession:
         if self._context is None:
             raise RuntimeError("Browser session is not started")
 
-        self._page = await self._context.new_page()
+        self._page = self._context.new_page()
         self._page.set_default_timeout(self.default_timeout_ms)
         return self._page
 
@@ -121,25 +121,25 @@ class BrowserSession:
             )
         return frames[index]
 
-    async def __aenter__(self) -> BrowserSession:
-        await self.start()
+    def __enter__(self) -> BrowserSession:
+        self.start()
         return self
 
-    async def __aexit__(self, exc_type: object, exc: object, traceback: object) -> None:
-        await self.stop()
+    def __exit__(self, exc_type: object, exc: object, traceback: object) -> None:
+        self.stop()
 
 
 def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
-    """Build async-only tools over an already-started browser session."""
+    """Build synchronous tools over an already-started browser session."""
 
-    async def prepare_for_interaction(locator: Locator) -> None:
+    def prepare_for_interaction(locator: Locator) -> None:
         """Wait for an element to be visible and scroll it into view."""
-        await locator.wait_for(state="visible", timeout=5_000)
-        await locator.scroll_into_view_if_needed(timeout=5_000)
+        locator.wait_for(state="visible", timeout=5_000)
+        locator.scroll_into_view_if_needed(timeout=5_000)
 
-    async def unique_locator(selector: str, frame_index: int = 0) -> Locator:
+    def unique_locator(selector: str, frame_index: int = 0) -> Locator:
         matches = session.frame(frame_index).locator(selector)
-        count = await matches.count()
+        count = matches.count()
         if count == 0:
             raise ValueError(
                 f"No element matched {selector!r}. Call browser_inspect_form_controls and use "
@@ -159,16 +159,16 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             indent=2,
         )
 
-    async def assert_element_kind(
+    def assert_element_kind(
         locator: Locator,
         *,
         allowed_tags: set[str],
         allowed_types: set[str] | None = None,
         forbidden_role: str | None = None,
     ) -> tuple[str, str, str]:
-        tag = await locator.evaluate("(element) => element.tagName.toLowerCase()")
-        input_type = (await locator.get_attribute("type") or "").lower()
-        role = (await locator.get_attribute("role") or "").lower()
+        tag = locator.evaluate("(element) => element.tagName.toLowerCase()")
+        input_type = (locator.get_attribute("type") or "").lower()
+        role = (locator.get_attribute("role") or "").lower()
         if forbidden_role and role == forbidden_role:
             raise ValueError(
                 f"This element has role={role!r}. Use " "browser_select_combobox_option instead."
@@ -177,7 +177,7 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             raise ValueError(f"Expected one of {sorted(allowed_tags)}, observed <{tag}>.")
         if allowed_types is not None and input_type not in allowed_types:
             raise ValueError(f"Input type {input_type!r} is incompatible with this tool.")
-        if await locator.is_disabled():
+        if locator.is_disabled():
             raise ValueError("The matched element is disabled.")
         return tag, input_type, role
 
@@ -206,39 +206,37 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             indent=2,
         )
 
-    async def browser_select_combobox_option(
+    def browser_select_combobox_option(
         selector: str,
         option: str,
         frame_index: int = 0,
     ) -> str:
         """Select a real option in a custom ARIA combobox; never use fill() for it."""
         frame = session.frame(frame_index)
-        combo = await unique_locator(selector, frame_index)
-        await prepare_for_interaction(combo)
-        if (await combo.get_attribute("role") or "").lower() != "combobox":
+        combo = unique_locator(selector, frame_index)
+        prepare_for_interaction(combo)
+        if (combo.get_attribute("role") or "").lower() != "combobox":
             raise ValueError(f"{selector!r} is not an ARIA combobox.")
-        await combo.click()
-        controls_id = await combo.get_attribute("aria-controls") or await combo.get_attribute(
-            "aria-owns"
-        )
+        combo.click()
+        controls_id = combo.get_attribute("aria-controls") or combo.get_attribute("aria-owns")
         if controls_id:
             listbox = frame.locator(f"#{controls_id}")
             option_locator = listbox.get_by_role("option", name=option, exact=True)
         else:
             option_locator = frame.get_by_role("option", name=option, exact=True)
 
-        option_count = await option_locator.count()
+        option_count = option_locator.count()
         if option_count != 1:
             raise ValueError(
                 f"Expected one option named {option!r} in the active listbox; "
                 f"found {option_count}."
             )
-        await prepare_for_interaction(option_locator)
-        await option_locator.click()
-        await combo.press("Tab")
-        await frame.page.wait_for_timeout(100)
+        prepare_for_interaction(option_locator)
+        option_locator.click()
+        combo.press("Tab")
+        frame.page.wait_for_timeout(100)
 
-        observed = await combo.evaluate(
+        observed = combo.evaluate(
             r"""
             (element) => {
               const clean = (value) => (value || '').replace(/\s+/g, ' ').trim();
@@ -272,13 +270,13 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             frame_index=frame_index,
         )
 
-    async def browser_open_url(
+    def browser_open_url(
         url: str,
         wait_until: WaitUntil = "domcontentloaded",
     ) -> str:
         """Navigate to a URL. Call browser_inspect_page after every navigation."""
-        page = await session.ensure_page()
-        response = await page.goto(url, wait_until=wait_until)
+        page = session.ensure_page()
+        response = page.goto(url, wait_until=wait_until)
         status = response.status if response is not None else "unknown"
         if response is not None and not response.ok:
             raise RuntimeError(f"Navigation to {url} returned HTTP {status}.")
@@ -287,23 +285,23 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             "The page state may have changed; call browser_inspect_page now."
         )
 
-    async def browser_click(selector: str, frame_index: int = 0) -> str:
+    def browser_click(selector: str, frame_index: int = 0) -> str:
         """Click an element, follow a newly opened tab, then report the resulting page state."""
         page = session.page()
         pages_before = set(session.pages())
         url_before = page.url
-        locator = await unique_locator(selector, frame_index)
-        await prepare_for_interaction(locator)
-        await locator.click()
+        locator = unique_locator(selector, frame_index)
+        prepare_for_interaction(locator)
+        locator.click()
         if not page.is_closed():
-            await page.wait_for_timeout(500)
+            page.wait_for_timeout(500)
 
         new_pages = [candidate for candidate in session.pages() if candidate not in pages_before]
         if new_pages:
             page = session.switch_page(len(session.pages()) - 1)
-            await page.bring_to_front()
+            page.bring_to_front()
             try:
-                await page.wait_for_load_state("domcontentloaded", timeout=10_000)
+                page.wait_for_load_state("domcontentloaded", timeout=10_000)
             except PlaywrightTimeoutError:
                 pass
         else:
@@ -319,15 +317,15 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
         }
         return json.dumps(result, ensure_ascii=False, indent=2)
 
-    async def browser_fill_text(
+    def browser_fill_text(
         selector: str,
         text: str,
         frame_index: int = 0,
     ) -> str:
         """Fill one text field using an exact selector from browser_inspect_form_controls."""
-        locator = await unique_locator(selector, frame_index)
-        await prepare_for_interaction(locator)
-        tag, input_type, _ = await assert_element_kind(
+        locator = unique_locator(selector, frame_index)
+        prepare_for_interaction(locator)
+        tag, input_type, _ = assert_element_kind(
             locator,
             allowed_tags={"input", "textarea"},
             forbidden_role="combobox",
@@ -344,10 +342,10 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
         }
         if tag == "input" and input_type in forbidden_types:
             raise ValueError(f"Input type {input_type!r} cannot be used with browser_fill_text.")
-        if await locator.get_attribute("readonly") is not None:
+        if locator.get_attribute("readonly") is not None:
             raise ValueError("The matched text field is read-only.")
-        await locator.fill(text)
-        observed = await locator.input_value()
+        locator.fill(text)
+        observed = locator.input_value()
         if observed != text:
             raise RuntimeError(
                 f"Fill verification failed: expected {text!r}, observed {observed!r}."
@@ -360,23 +358,23 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             frame_index=frame_index,
         )
 
-    async def browser_select_dropdown(
+    def browser_select_dropdown(
         selector: str,
         option: str,
         select_by: SelectBy = "value",
         frame_index: int = 0,
     ) -> str:
         """Select an option in a native HTML select element."""
-        locator = await unique_locator(selector, frame_index)
-        await prepare_for_interaction(locator)
-        await assert_element_kind(locator, allowed_tags={"select"})
+        locator = unique_locator(selector, frame_index)
+        prepare_for_interaction(locator)
+        assert_element_kind(locator, allowed_tags={"select"})
         if select_by == "label":
-            selected = await locator.select_option(label=option)
+            selected = locator.select_option(label=option)
         elif select_by == "index":
-            selected = await locator.select_option(index=int(option))
+            selected = locator.select_option(index=int(option))
         else:
-            selected = await locator.select_option(value=option)
-        observed = await locator.locator("option:checked").inner_text()
+            selected = locator.select_option(value=option)
+        observed = locator.locator("option:checked").inner_text()
         return success(
             "select_native_option",
             selector=selector,
@@ -386,24 +384,24 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             frame_index=frame_index,
         )
 
-    async def browser_set_checkbox(
+    def browser_set_checkbox(
         selector: str,
         checked: bool,
         frame_index: int = 0,
     ) -> str:
         """Set a checkbox to the requested checked state."""
-        locator = await unique_locator(selector, frame_index)
-        await prepare_for_interaction(locator)
-        await assert_element_kind(
+        locator = unique_locator(selector, frame_index)
+        prepare_for_interaction(locator)
+        assert_element_kind(
             locator,
             allowed_tags={"input"},
             allowed_types={"checkbox"},
         )
         if checked:
-            await locator.check()
+            locator.check()
         else:
-            await locator.uncheck()
-        observed = await locator.is_checked()
+            locator.uncheck()
+        observed = locator.is_checked()
         if observed != checked:
             raise RuntimeError(
                 f"Checkbox verification failed: expected {checked}, observed {observed}."
@@ -416,7 +414,7 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             frame_index=frame_index,
         )
 
-    async def browser_click_boolean_icon(
+    def browser_click_boolean_icon(
         true_selector: str,
         false_selector: str,
         value: bool,
@@ -424,51 +422,51 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
     ) -> str:
         """Click one of two selectors representing true and false choices."""
         selector = true_selector if value else false_selector
-        locator = await unique_locator(selector, frame_index)
-        await prepare_for_interaction(locator)
-        await locator.click()
+        locator = unique_locator(selector, frame_index)
+        prepare_for_interaction(locator)
+        locator.click()
         return f"Clicked {'true' if value else 'false'} option using {selector}"
 
-    async def browser_press_key(
+    def browser_press_key(
         selector: str,
         key: str,
         frame_index: int = 0,
     ) -> str:
         """Focus the first matching element and press a key."""
-        locator = await unique_locator(selector, frame_index)
-        await prepare_for_interaction(locator)
-        await locator.press(key)
+        locator = unique_locator(selector, frame_index)
+        prepare_for_interaction(locator)
+        locator.press(key)
         return f"Pressed {key} on {selector}"
 
     @tool("browser_wait_for")
-    async def browser_wait_for(
+    def browser_wait_for(
         selector: str,
         timeout_ms: int = 10_000,
         frame_index: int = 0,
     ) -> str:
         """Wait for the first matching element to become visible."""
-        locator = await unique_locator(selector, frame_index)
-        await locator.wait_for(
+        locator = unique_locator(selector, frame_index)
+        locator.wait_for(
             state="visible",
             timeout=timeout_ms,
         )
         return f"Element is visible: {selector}"
 
     @tool("browser_read_text")
-    async def browser_read_text(selector: str, frame_index: int = 0) -> str:
+    def browser_read_text(selector: str, frame_index: int = 0) -> str:
         """Read visible text from the first matching element."""
-        locator = await unique_locator(selector, frame_index)
-        text = await locator.inner_text()
+        locator = unique_locator(selector, frame_index)
+        text = locator.inner_text()
         return text.strip()
 
     @tool("browser_read_page")
-    async def browser_read_page(max_chars: int = 20_000) -> str:
+    def browser_read_page(max_chars: int = 20_000) -> str:
         """Read visible text from the current page, truncated to max_chars."""
-        text = await session.page().locator("body").inner_text()
+        text = session.page().locator("body").inner_text()
         return text[:max_chars]
 
     @tool("browser_inspect_page")
-    async def browser_inspect_page(
+    def browser_inspect_page(
         frame_index: int = 0,
         max_interactive: int = 100,
         max_text_chars: int = 4_000,
@@ -486,7 +484,7 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             frame = session.frame(frame_index)
         except ValueError as error:
             return frame_error(frame_index, error)
-        snapshot = await frame.evaluate(
+        snapshot = frame.evaluate(
             r"""
             ({ maxInteractive, maxTextChars }) => {
               const clean = (value) => (value || '').replace(/\s+/g, ' ').trim();
@@ -595,14 +593,14 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
         return json.dumps(result, ensure_ascii=False, indent=2)
 
     @tool("browser_set_viewport")
-    async def browser_set_viewport(width: int = 1440, height: int = 1200) -> str:
+    def browser_set_viewport(width: int = 1440, height: int = 1200) -> str:
         """Set a fixed viewport for responsive layouts, then inspect the page again."""
         if not 320 <= width <= 3840:
             raise ValueError("width must be between 320 and 3840")
         if not 200 <= height <= 2160:
             raise ValueError("height must be between 200 and 2160")
         page = session.page()
-        await page.set_viewport_size({"width": width, "height": height})
+        page.set_viewport_size({"width": width, "height": height})
         session.viewport_width = width
         session.viewport_height = height
         return (
@@ -611,7 +609,7 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
         )
 
     @tool("browser_list_tabs")
-    async def browser_list_tabs() -> str:
+    def browser_list_tabs() -> str:
         """List every browser tab and identify the tab currently selected by the agent."""
         selected = session.page()
         tabs = []
@@ -623,20 +621,20 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
                     "selected": page is selected,
                     "closed": closed,
                     "url": page.url,
-                    "title": "" if closed else await page.title(),
+                    "title": "" if closed else page.title(),
                 }
             )
         return json.dumps(tabs, ensure_ascii=False, indent=2)
 
     @tool("browser_switch_tab")
-    async def browser_switch_tab(index: int) -> str:
+    def browser_switch_tab(index: int) -> str:
         """Select a tab by index. Call browser_inspect_page immediately afterward."""
         page = session.switch_page(index)
-        await page.bring_to_front()
+        page.bring_to_front()
         return f"Selected tab {index}: {page.url}. Call browser_inspect_page now."
 
     @tool("browser_list_frames")
-    async def browser_list_frames() -> str:
+    def browser_list_frames() -> str:
         """List the main document and all iframes in the selected tab."""
         page = session.page()
         frames = [
@@ -651,7 +649,7 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
         return json.dumps(frames, ensure_ascii=False, indent=2)
 
     @tool("browser_inspect_form_controls")
-    async def browser_inspect_form_controls(
+    def browser_inspect_form_controls(
         frame_index: int = 0,
         max_controls: int = 100,
     ) -> str:
@@ -666,7 +664,7 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             frame = session.frame(frame_index)
         except ValueError as error:
             return frame_error(frame_index, error)
-        controls = await frame.evaluate(
+        controls = frame.evaluate(
             r"""
             (maxControls) => {
               const clean = (value) => (value || '').replace(/\s+/g, ' ').trim();
@@ -792,7 +790,7 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
         return json.dumps(result, ensure_ascii=False, indent=2)
 
     @tool("browser_read_dom")
-    async def browser_read_dom(
+    def browser_read_dom(
         selector: str = "body",
         frame_index: int = 0,
         max_chars: int = 20_000,
@@ -801,11 +799,11 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
         if not 1 <= max_chars <= 100_000:
             raise ValueError("max_chars must be between 1 and 100000")
         try:
-            frame = session.frame(frame_index)
+            session.frame(frame_index)
         except ValueError as error:
             return frame_error(frame_index, error)
-        locator = await unique_locator(selector, frame_index)
-        result = await locator.evaluate(
+        locator = unique_locator(selector, frame_index)
+        result = locator.evaluate(
             r"""
             (element) => {
               const clone = element.cloneNode(true);
@@ -823,7 +821,7 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
         return result[:max_chars]
 
     @tool("browser_upload_file")
-    async def browser_upload_file(
+    def browser_upload_file(
         selector: str,
         file_id: FileId = "resume",
         frame_index: int = 0,
@@ -838,14 +836,14 @@ def build_browser_tools(session: BrowserSession) -> list[BaseTool]:
             raise RuntimeError(
                 f"Upload failed: file {file_id!r} is not available in session state."
             )
-        element = await unique_locator(selector, frame_index)
-        await assert_element_kind(
+        element = unique_locator(selector, frame_index)
+        assert_element_kind(
             element,
             allowed_tags={"input"},
             allowed_types={"file"},
         )
 
-        await element.set_input_files(
+        element.set_input_files(
             {
                 "name": uploadable_file.filename,
                 "mimeType": uploadable_file.mime_type,

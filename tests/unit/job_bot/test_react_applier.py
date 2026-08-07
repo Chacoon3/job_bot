@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from types import SimpleNamespace
 
 from langchain.messages import AIMessage
@@ -30,7 +29,7 @@ class FakePage:
     def __init__(self) -> None:
         self.navigation: tuple[str, str] | None = None
 
-    async def goto(self, url: str, *, wait_until: str) -> object:
+    def goto(self, url: str, *, wait_until: str) -> object:
         self.navigation = (url, wait_until)
         return SimpleNamespace(status=200)
 
@@ -40,7 +39,7 @@ class FakeSession:
         self.started = False
         self.current_page = FakePage()
 
-    async def start(self) -> None:
+    def start(self) -> None:
         self.started = True
 
     def page(self) -> FakePage:
@@ -53,7 +52,7 @@ class FakeTool:
     def __init__(self) -> None:
         self.arguments: dict[str, object] | None = None
 
-    async def ainvoke(self, arguments: dict[str, object]) -> dict[str, bool]:
+    def invoke(self, arguments: dict[str, object]) -> dict[str, bool]:
         self.arguments = arguments
         return {"clicked": True}
 
@@ -67,7 +66,7 @@ def test_open_job_page_awaits_session_and_navigates_to_job_url() -> None:
     state = JobAgentState(job_url="https://example.com/jobs/123")
     runtime = Runtime(context=SimpleNamespace(browser_session=session))
 
-    update = asyncio.run(open_job_page(state, runtime))
+    update = open_job_page(state, runtime)
 
     assert session.started is True
     assert session.current_page.navigation == (
@@ -93,7 +92,7 @@ def test_tool_node_awaits_requested_tool_and_returns_observation() -> None:
     state = JobAgentState(job_url="https://example.com", messages=[message])
     runtime = Runtime(context=SimpleNamespace(browser_tools=[tool]))
 
-    update = asyncio.run(tool_call_node(state, runtime))
+    update = tool_call_node(state, runtime)
 
     assert tool.arguments == {"selector": "#apply"}
     assert update["messages"][0].tool_call_id == "call-1"
@@ -108,7 +107,7 @@ def test_submission_confirmation_transitions_to_submitted() -> None:
         job_page_type=JobPageType.SUBMISSION_CONFIRMATION,
     )
 
-    update = asyncio.run(infer_application_stage(state, Runtime(context=SimpleNamespace())))
+    update = infer_application_stage(state, Runtime(context=SimpleNamespace()))
 
     assert update == {"application_stage": ApplicationStage.SUBMITTED}
 

@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import inspect
+import time
 from collections.abc import Callable
 from functools import cache
 from operator import add
@@ -15,7 +15,7 @@ from langchain_core.tools.base import BaseTool
 from langgraph.graph import StateGraph, add_messages
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.runtime import Runtime
-from playwright.async_api import Playwright
+from playwright.sync_api import Playwright
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -25,7 +25,7 @@ from job_bot.applier.greenhouse_applier import GreenHouseFiller
 from job_bot.config import settings
 from job_bot.data.schemas import ApplicationFileSet, FormField, PageInspection, UploadableFile, User
 from job_bot.db.job_models import Job, JobPageInspection
-from job_bot.openai_client import get_async_openai_client
+from job_bot.openai_client import get_openai_client
 from job_bot.utils.caching import AppRedisCache
 from job_bot.utils.decorators import log_upon_exit
 from job_bot.utils.hash_helper import schema_string_key
@@ -112,7 +112,7 @@ class _AgentContext(BaseModel):
     model: Runnable[LanguageModelInput, AIMessage] | None = None
 
 
-async def inspect_page(url: str, session: Session) -> list[PageInspection]:
+def inspect_page(url: str, session: Session) -> list[PageInspection]:
     model = settings().JOB_BOT_LLM_MODEL
     if not model:
         raise RuntimeError("Environment variable JOB_BOT_LLM_MODEL is not set.")
@@ -122,8 +122,8 @@ async def inspect_page(url: str, session: Session) -> list[PageInspection]:
     if cached_inspections:
         return cached_inspections
 
-    openai_client = get_async_openai_client()
-    response = await openai_client.responses.parse(
+    openai_client = get_openai_client()
+    response = openai_client.responses.parse(
         model=model,
         input=[
             {
@@ -201,7 +201,7 @@ def evaluate_inspection(state: _AgentState, context: _AgentContext) -> dict:
 
 
 @log_upon_exit
-async def use_tool(
+def use_tool(
     state: _AgentState,
     runtime: Runtime[_AgentContext],
 ) -> dict:
@@ -231,7 +231,7 @@ async def use_tool(
             )
         else:
             try:
-                result = await tool.ainvoke(tool_call["args"])
+                result = tool.invoke(tool_call["args"])
                 get_logger().info(
                     "Tool executed successfully.",
                     tool_name=tool_call["name"],
@@ -261,7 +261,7 @@ async def use_tool(
     )
 
 
-async def agent_flow(
+def agent_flow(
     url: str,
     playwright: Playwright,
     user: User,
@@ -269,8 +269,8 @@ async def agent_flow(
 ) -> None:
 
     filler = GreenHouseFiller(playwright, user, url, file_set)
-    await filler.apply()
-    await asyncio.sleep(30)  # Adjust the duration as needed
+    filler.apply()
+    time.sleep(30)  # Adjust the duration as needed
 
 
 def route_after_inspection(state: _AgentState, context: _AgentContext) -> str:

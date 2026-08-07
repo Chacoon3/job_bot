@@ -1,5 +1,3 @@
-import asyncio
-
 from langchain_core.tools import tool
 
 from job_bot.agent import fill_form_agent
@@ -106,7 +104,7 @@ def test_agent_answer_is_reused_from_cache(monkeypatch) -> None:
             self.answers = answers
 
     class FakeAgent:
-        async def ainvoke(self, _state, *, context):
+        def invoke(self, _state, *, context):
             nonlocal calls
             calls += 1
             return {"structured_output": _StructuredOutput(expected)}
@@ -129,8 +127,8 @@ def test_agent_answer_is_reused_from_cache(monkeypatch) -> None:
         _user(),
     )
 
-    first = asyncio.run(cached(*arguments))
-    second = asyncio.run(cached(*arguments))
+    first = cached(*arguments)
+    second = cached(*arguments)
 
     assert first == expected
     assert second == expected

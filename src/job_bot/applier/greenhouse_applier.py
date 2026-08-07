@@ -1,8 +1,8 @@
-import asyncio
 import re
+import time
 from typing import Any
 
-from playwright.async_api import Response, expect
+from playwright.sync_api import Response, expect
 from structlog import get_logger
 from structlog.contextvars import bind_contextvars, unbind_contextvars
 
@@ -137,19 +137,19 @@ class GreenHouseFiller(BaseApplier):
             return self.file_set.cover_letter
         return getattr(self.user, field_key, None)
 
-    async def fill(self, field: FormField, value: str) -> None:
+    def fill(self, field: FormField, value: str) -> None:
         locator = locate_by_accessible_name(
             self.browser_session.page(),
             field.accessible_name,
             field.role,
         )
-        await expect(locator).to_be_visible(timeout=5000)
+        expect(locator).to_be_visible(timeout=5000)
         if field.field_key == "phone":
-            await fill_text_field(locator, value, canonicalizer=_canonicalize_phone_number)
+            fill_text_field(locator, value, canonicalizer=_canonicalize_phone_number)
         else:
-            await fill_text_field(locator, value)
+            fill_text_field(locator, value)
 
-    async def select_native(self, field: FormField, value: str) -> None:
+    def select_native(self, field: FormField, value: str) -> None:
         dropdown_locator = locate_by_accessible_name(
             self.browser_session.page(),
             field.accessible_name,
@@ -158,14 +158,14 @@ class GreenHouseFiller(BaseApplier):
 
         get_logger().info("Filling native dropdown field", field_name=field.accessible_name)
 
-        await select_dropdown_option(
+        select_dropdown_option(
             self.browser_session.page(),
             dropdown_locator,
             value,
             regulator=get_dropdown_regulator_by_field_key(field.field_key),
         )
 
-    async def select_combobox(self, field: FormField, value: str) -> None:
+    def select_combobox(self, field: FormField, value: str) -> None:
         dropdown_locator = locate_by_accessible_name(
             self.browser_session.page(),
             field.accessible_name,
@@ -174,18 +174,18 @@ class GreenHouseFiller(BaseApplier):
 
         query = value
         if field.field_key == "city":
-            await dropdown_locator.click()
-            await dropdown_locator.fill(self.user.city)
-            await self.browser_session.page().wait_for_timeout(
+            dropdown_locator.click()
+            dropdown_locator.fill(self.user.city)
+            self.browser_session.page().wait_for_timeout(
                 1000
             )  # Wait for 1 second to allow the dropdown to open
-            await self.browser_session.page().keyboard.press("Tab")
+            self.browser_session.page().keyboard.press("Tab")
             return
         elif field.field_key == "communications_consent" or field.field_key == "privacy_consent":
             value: YesNoOption = "no"
             query = value
 
-        await select_dropdown_option(
+        select_dropdown_option(
             self.browser_session.page(),
             dropdown_locator,
             value,
@@ -193,7 +193,7 @@ class GreenHouseFiller(BaseApplier):
             query=query,
         )
 
-    async def select_radio(self, field: FormField, value: str) -> None:
+    def select_radio(self, field: FormField, value: str) -> None:
         radio_locator = locate_by_accessible_name(
             self.browser_session.page(),
             field.accessible_name,
@@ -206,17 +206,17 @@ class GreenHouseFiller(BaseApplier):
             field_value=value,
         )
 
-        await radio_locator.check()
+        radio_locator.check()
 
-    async def toggle_checkbox(self, field: FormField, value: bool) -> None: ...
+    def toggle_checkbox(self, field: FormField, value: bool) -> None: ...
 
-    async def upload_file(self, field: FormField, value: str) -> None:
+    def upload_file(self, field: FormField, value: str) -> None:
         if field.field_key == "attach_resume_button":
             if self.file_set.resume is None:
                 get_logger().warning("No resume file provided for upload.")
                 return
             else:
-                await upload_greenhouse_resume(
+                upload_greenhouse_resume(
                     self.browser_session.page(),
                     self.file_set.resume,
                 )
@@ -226,12 +226,12 @@ class GreenHouseFiller(BaseApplier):
                 get_logger().warning("No cover letter file provided for upload.")
                 return
             else:
-                await upload_greenhouse_cover_letter(
+                upload_greenhouse_cover_letter(
                     self.browser_session.page(),
                     self.file_set.cover_letter,
                 )
 
-    async def click(self, field: FormField) -> None:
+    def click(self, field: FormField) -> None:
         button_locator = locate_by_accessible_name(
             self.browser_session.page(),
             field.accessible_name,
@@ -243,16 +243,16 @@ class GreenHouseFiller(BaseApplier):
             field_name=field.accessible_name,
         )
 
-        await button_locator.click()
+        button_locator.click()
 
-    async def fill_contenteditable(self, field: FormField, value: str) -> None:
+    def fill_contenteditable(self, field: FormField, value: str) -> None:
         pass
 
-    async def pick_date(self, field: FormField, value: str) -> None:
+    def pick_date(self, field: FormField, value: str) -> None:
         pass
 
-    async def playwright_apply(self, browser_session: BrowserSession) -> None:
-        page_inspection = await inspect_page(browser_session.page())
+    def playwright_apply(self, browser_session: BrowserSession) -> None:
+        page_inspection = inspect_page(browser_session.page())
 
         for field in page_inspection.form_fields:
             try:
@@ -277,7 +277,7 @@ class GreenHouseFiller(BaseApplier):
                 if filler is None:
                     raise ValueError("No filler found for interaction kind.")
 
-                await filler(field, answer)
+                filler(field, answer)
                 get_logger().info("Field filled successfully", field_value=str(answer)[:5])
             except Exception as e:
                 get_logger().error("Error filling field", error=str(e)[:100])
@@ -290,7 +290,7 @@ class GreenHouseFiller(BaseApplier):
                     "field_required",
                 )
 
-        completed_inspection = await inspect_page(browser_session.page())
+        completed_inspection = inspect_page(browser_session.page())
         field_correctness = {
             field.accessible_name: (
                 _has_correct_value(field, self.get_answer(field.field_key)),
@@ -315,10 +315,10 @@ class GreenHouseFiller(BaseApplier):
             ]
             raise IncompleteApplicationError(f"Fields not filled: {not_filled_fields}")
 
-    async def llm_assist_incomplete_application(self, browser_session: BrowserSession) -> None:
+    def llm_assist_incomplete_application(self, browser_session: BrowserSession) -> None:
         get_logger().info("Attempting to resolve incomplete application using LLM (assisted).")
         tools = build_greenhouse_tools(browser_session, "read")
-        page_inspection = await inspect_page(browser_session.page())
+        page_inspection = inspect_page(browser_session.page())
         fields_to_fill = [
             field
             for field in page_inspection.form_fields
@@ -327,7 +327,7 @@ class GreenHouseFiller(BaseApplier):
             and field.accessible_name is not None
         ]
 
-        inferred_answers: list[FormAnswer] = await agent_infer_interactive_element_answer(
+        inferred_answers: list[FormAnswer] = agent_infer_interactive_element_answer(
             OpenAILLMProvider().get_model(), tools, fields_to_fill, self.user
         )
         answers_by_accessible_name = {
@@ -357,7 +357,7 @@ class GreenHouseFiller(BaseApplier):
                 if filler is None:
                     raise ValueError("No filler found for interaction kind.")
 
-                await filler(field, answer)
+                filler(field, answer)
                 get_logger().info("Field filled successfully", field_value=str(answer)[:5])
             except Exception as e:
                 get_logger().error("Error filling field", error=str(e)[:100])
@@ -370,26 +370,26 @@ class GreenHouseFiller(BaseApplier):
                     "field_required",
                 )
 
-    async def submit(self, button_info: FormField) -> None:
+    def submit(self, button_info: FormField) -> None:
         page = self.browser_session.page()
         submit_button_locator = locate_by_accessible_name(
             page,
             button_info.accessible_name,
             "button",
         )
-        await expect(submit_button_locator).to_be_visible(timeout=5000)
+        expect(submit_button_locator).to_be_visible(timeout=5000)
 
         # locator.click() waits for actionability and navigations, but a Greenhouse
         # form may submit through fetch/XHR. Start listening before clicking so the
         # response cannot race past us, and do not return until its body is complete.
-        async with page.expect_response(
+        with page.expect_response(
             _is_submission_response,
             timeout=30_000,
         ) as response_info:
-            await submit_button_locator.click()
+            submit_button_locator.click()
 
-        response = await response_info.value
-        failure = await response.finished()
+        response = response_info.value
+        failure = response.finished()
         if failure is not None:
             raise IncompleteApplicationError(f"Submission request failed: {failure}")
         if not response.ok:
@@ -401,21 +401,21 @@ class GreenHouseFiller(BaseApplier):
             response_url=response.url,
         )
 
-    async def apply(self) -> None:
+    def apply(self) -> None:
 
-        async with self.browser_session as browser_session:
+        with self.browser_session as browser_session:
             page = browser_session.page()
 
-            await page.goto(self.job_url, wait_until="domcontentloaded")
-            await asyncio.sleep(3)
+            page.goto(self.job_url, wait_until="domcontentloaded")
+            time.sleep(3)
 
             try:
-                await self.playwright_apply(browser_session)
+                self.playwright_apply(browser_session)
             except IncompleteApplicationError as e:
                 get_logger().warning("Incomplete application detected", error=str(e))
-                await self.llm_assist_incomplete_application(browser_session)
+                self.llm_assist_incomplete_application(browser_session)
 
-            page_inspection = await inspect_page(browser_session.page())
+            page_inspection = inspect_page(browser_session.page())
             submit_button = next(
                 (
                     field
@@ -427,9 +427,9 @@ class GreenHouseFiller(BaseApplier):
             if submit_button is None:
                 raise IncompleteApplicationError("Submit button not found.")
 
-            await self.submit(submit_button)
+            self.submit(submit_button)
 
-            llm_inferred_status = await agent_infer_application_status(
+            llm_inferred_status = agent_infer_application_status(
                 OpenAILLMProvider().get_model(), build_greenhouse_tools(browser_session, "read")
             )
 
@@ -440,5 +440,6 @@ class GreenHouseFiller(BaseApplier):
 
             if llm_inferred_status != "success":
                 raise IncompleteApplicationError(
-                    f"Application submission may have failed. LLM inferred status: {llm_inferred_status}"
+                    "Application submission may have failed. "
+                    f"LLM inferred status: {llm_inferred_status}"
                 )
