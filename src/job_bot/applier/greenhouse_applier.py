@@ -7,6 +7,7 @@ from structlog import get_logger
 from structlog.contextvars import bind_contextvars, unbind_contextvars
 
 from job_bot.agent.application_agent import (
+    agent_check_application_ready,
     agent_infer_interactive_element_answer,
     agent_infer_post_application_status,
 )
@@ -401,6 +402,35 @@ class GreenHouseFiller(BaseApplier):
             response_url=response.url,
         )
 
+    def ensure_on_application_page(self, browser_session: BrowserSession) -> None:
+        page_inspection = inspect_page(browser_session.page())
+        application_ready = agent_check_application_ready(
+            OpenAILLMProvider().get_model(), page_inspection
+        )
+        if application_ready.status != "ready":
+            if application_ready.accessible_name:
+                link_locator = locate_by_accessible_name(
+                    browser_session.page(),
+                    application_ready.accessible_name,
+                    "link",
+                )
+                button_locator = locate_by_accessible_name(
+                    browser_session.page(),
+                    application_ready.accessible_name,
+                    "button",
+                )
+                application_page_control = (
+                    link_locator.or_(button_locator).filter(visible=True).first
+                )
+                expect(application_page_control).to_be_visible(timeout=5000)
+                application_page_control.click()
+                time.sleep(3)
+            else:
+                raise IncompleteApplicationError(
+                    "Current page is not the application page, and no link or button to the "
+                    "application page was found."
+                )
+
     def apply(self) -> None:
 
         with self.browser_session as browser_session:
@@ -410,6 +440,7 @@ class GreenHouseFiller(BaseApplier):
             time.sleep(3)
 
             try:
+                self.ensure_on_application_page(browser_session)
                 self.playwright_apply(browser_session)
             except IncompleteApplicationError as e:
                 get_logger().warning("Incomplete application detected", error=str(e))

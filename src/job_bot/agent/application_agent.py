@@ -12,7 +12,13 @@ from langchain_community.tools import BaseTool
 from pydantic import BaseModel
 
 from job_bot.agent.agent_graph import _Runtime, _State, get_react_agent_with_structured_output
-from job_bot.data.schemas import AgentInferredFormAnswer, FormAnswer, FormField, User
+from job_bot.data.schemas import (
+    AgentInferredFormAnswer,
+    FormAnswer,
+    FormField,
+    PageInspection,
+    User,
+)
 from job_bot.llm import model_fingerprint
 from job_bot.utils.caching import AppRedisCache
 from job_bot.utils.hash_helper import model_schema_key
@@ -166,3 +172,49 @@ def agent_infer_post_application_status(
 
     result = get_react_agent_with_structured_output().invoke(state, context=runtime)
     return result["structured_output"].status if result["structured_output"] else "unknown"
+
+
+class ApplicationReadyAnswer(BaseModel):
+    status: Literal["ready", "not_ready"]
+    accessible_name: str | None = None
+
+
+def agent_check_application_ready(
+    model: BaseChatModel, inspection: PageInspection
+) -> ApplicationReadyAnswer:
+    """
+    Ask the agent to check if the application is ready based on the model's messages.
+
+    Args:
+        model (BaseChatModel): The chat model to use for the agent.
+
+    Returns:
+        ApplicationReadyAnswer: The inferred application readiness status.
+    """
+
+    fields_as_json = "\n".join(field.model_dump_json() for field in inspection.form_fields)
+
+    msg = [
+        SystemMessage(
+            content=(
+                "You are a browser automation assistant."
+                "You will be given a list of form fields that the current web page contains. "
+                "Your task is to analyze the form fields and determine whether the current web page "
+                "is the application page."
+                "The application page is the page where the user can fill out the form fields and submit their application."
+                "In case the web page is not the application page, you should return 'not_ready', "
+                "and also check if there is any link or button on the page that can lead to the application page. "
+                "If there is such a link or button, you should return 'not_ready' and provide the accessible name of the link or button that can lead to the application page."
+            )
+        ),
+        HumanMessage(
+            content=(
+                "Based on the information about the form fields, determine whether the current web page is the application page. "
+                f"The form fields are as follows:\n{fields_as_json}"
+            )
+        ),
+    ]
+
+    model = model.with_structured_output(ApplicationReadyAnswer)
+    resp = model.invoke(msg)
+    return resp

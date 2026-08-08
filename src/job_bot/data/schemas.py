@@ -434,6 +434,7 @@ class ApplicationFileSet(BaseModel):
 
 
 class PageInspection(BaseModel):
+    url: str
     form_fields: list[FormField] = Field(default_factory=list)
 
 

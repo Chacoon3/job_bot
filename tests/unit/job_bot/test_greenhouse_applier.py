@@ -1,6 +1,12 @@
-from unittest.mock import MagicMock
+from types import SimpleNamespace
+from unittest.mock import MagicMock, Mock
 
-from job_bot.applier.greenhouse_applier import _has_correct_value, _is_submission_response
+from job_bot.agent.application_agent import ApplicationReadyAnswer
+from job_bot.applier.greenhouse_applier import (
+    GreenHouseFiller,
+    _has_correct_value,
+    _is_submission_response,
+)
 from job_bot.data.schemas import FormField, FormOption, InspectedFile, UploadableFile
 
 
@@ -173,3 +179,51 @@ def test_submission_response_rejects_non_post_or_background_resources() -> None:
 
     assert not _is_submission_response(get_response)
     assert not _is_submission_response(image_response)
+
+
+def test_ensure_on_application_page_supports_link_or_button(monkeypatch) -> None:
+    page = Mock()
+    browser_session = Mock()
+    browser_session.page.return_value = page
+    link_locator = MagicMock()
+    button_locator = MagicMock()
+    combined_locator = MagicMock()
+    visible_locator = MagicMock()
+    application_page_control = MagicMock()
+    link_locator.or_.return_value = combined_locator
+    combined_locator.filter.return_value = visible_locator
+    visible_locator.first = application_page_control
+    locate = Mock(side_effect=[link_locator, button_locator])
+    visible_assertion = SimpleNamespace(to_be_visible=Mock())
+
+    monkeypatch.setattr(
+        "job_bot.applier.greenhouse_applier.inspect_page",
+        Mock(return_value=SimpleNamespace(form_fields=[])),
+    )
+    monkeypatch.setattr(
+        "job_bot.applier.greenhouse_applier.agent_check_application_ready",
+        Mock(
+            return_value=ApplicationReadyAnswer(
+                status="not_ready",
+                accessible_name="Apply now",
+            )
+        ),
+    )
+    monkeypatch.setattr("job_bot.applier.greenhouse_applier.locate_by_accessible_name", locate)
+    monkeypatch.setattr(
+        "job_bot.applier.greenhouse_applier.expect",
+        Mock(return_value=visible_assertion),
+    )
+    monkeypatch.setattr("job_bot.applier.greenhouse_applier.time.sleep", Mock())
+
+    filler = GreenHouseFiller(Mock(), Mock(), "https://example.com/job")
+    filler.ensure_on_application_page(browser_session)
+
+    assert locate.call_args_list == [
+        ((page, "Apply now", "link"),),
+        ((page, "Apply now", "button"),),
+    ]
+    link_locator.or_.assert_called_once_with(button_locator)
+    combined_locator.filter.assert_called_once_with(visible=True)
+    visible_assertion.to_be_visible.assert_called_once_with(timeout=5000)
+    application_page_control.click.assert_called_once_with()
