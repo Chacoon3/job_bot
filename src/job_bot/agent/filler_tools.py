@@ -602,7 +602,7 @@ def inspect_page(page: Page) -> PageInspection:
                 validate=True,
             )
         fields.append(FormField.model_validate(raw_field))
-    return PageInspection(form_fields=fields)
+    return PageInspection(form_fields=fields, url=page.url)
 
 
 def _dropdown_option_cache_key(
