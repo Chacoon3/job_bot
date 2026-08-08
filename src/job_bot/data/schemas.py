@@ -347,6 +347,7 @@ class FormField(BaseModel):
     accessible_name: str | None = None
     labels: list[str] = Field(default_factory=list)
     placeholder: str | None = None
+    href: str | None = None
 
     # 控件数据
     current_value: Annotated[str | bool | list[str] | None, _FORM_VALUE_DATA] = None
@@ -364,6 +365,7 @@ class FormField(BaseModel):
 
     # 作用域与结构
     form_id: str | None = None
+    form_action: str | None = None
     group_key: str | None = None
     group_label: str | None = None
     component: Literal[

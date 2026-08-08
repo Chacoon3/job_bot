@@ -16,6 +16,7 @@ from job_bot.agent.dropdown_regulator import get_dropdown_regulator_by_field_key
 from job_bot.agent.file_upload import upload_greenhouse_cover_letter, upload_greenhouse_resume
 from job_bot.agent.filler_tools import (
     build_greenhouse_tools,
+    field_scope,
     fill_text_field,
     inspect_page,
     locate_by_accessible_name,
@@ -139,8 +140,10 @@ class GreenHouseFiller(BaseApplier):
         return getattr(self.user, field_key, None)
 
     def fill(self, field: FormField, value: str) -> None:
+        page = self.browser_session.page()
+        scope = field_scope(page, field)
         locator = locate_by_accessible_name(
-            self.browser_session.page(),
+            scope,
             field.accessible_name,
             field.role,
         )
@@ -151,8 +154,10 @@ class GreenHouseFiller(BaseApplier):
             fill_text_field(locator, value)
 
     def select_native(self, field: FormField, value: str) -> None:
+        page = self.browser_session.page()
+        scope = field_scope(page, field)
         dropdown_locator = locate_by_accessible_name(
-            self.browser_session.page(),
+            scope,
             field.accessible_name,
             field.role,
         )
@@ -160,15 +165,17 @@ class GreenHouseFiller(BaseApplier):
         get_logger().info("Filling native dropdown field", field_name=field.accessible_name)
 
         select_dropdown_option(
-            self.browser_session.page(),
+            scope,
             dropdown_locator,
             value,
             regulator=get_dropdown_regulator_by_field_key(field.field_key),
         )
 
     def select_combobox(self, field: FormField, value: str) -> None:
+        page = self.browser_session.page()
+        scope = field_scope(page, field)
         dropdown_locator = locate_by_accessible_name(
-            self.browser_session.page(),
+            scope,
             field.accessible_name,
             field.role,
         )
@@ -177,17 +184,15 @@ class GreenHouseFiller(BaseApplier):
         if field.field_key == "city":
             dropdown_locator.click()
             dropdown_locator.fill(self.user.city)
-            self.browser_session.page().wait_for_timeout(
-                1000
-            )  # Wait for 1 second to allow the dropdown to open
-            self.browser_session.page().keyboard.press("Tab")
+            scope.wait_for_timeout(1000)  # Allow the autocomplete menu to open.
+            dropdown_locator.press("Tab")
             return
         elif field.field_key == "communications_consent" or field.field_key == "privacy_consent":
             value: YesNoOption = "no"
             query = value
 
         select_dropdown_option(
-            self.browser_session.page(),
+            scope,
             dropdown_locator,
             value,
             regulator=get_dropdown_regulator_by_field_key(field.field_key),
@@ -195,8 +200,10 @@ class GreenHouseFiller(BaseApplier):
         )
 
     def select_radio(self, field: FormField, value: str) -> None:
+        page = self.browser_session.page()
+        scope = field_scope(page, field)
         radio_locator = locate_by_accessible_name(
-            self.browser_session.page(),
+            scope,
             field.accessible_name,
             field.role,
         )
@@ -212,14 +219,17 @@ class GreenHouseFiller(BaseApplier):
     def toggle_checkbox(self, field: FormField, value: bool) -> None: ...
 
     def upload_file(self, field: FormField, value: str) -> None:
+        page = self.browser_session.page()
+        scope = field_scope(page, field)
         if field.field_key == "attach_resume_button":
             if self.file_set.resume is None:
                 get_logger().warning("No resume file provided for upload.")
                 return
             else:
                 upload_greenhouse_resume(
-                    self.browser_session.page(),
+                    page,
                     self.file_set.resume,
+                    scope=scope,
                 )
 
         elif field.field_key == "attach_cover_letter_button":
@@ -228,13 +238,16 @@ class GreenHouseFiller(BaseApplier):
                 return
             else:
                 upload_greenhouse_cover_letter(
-                    self.browser_session.page(),
+                    page,
                     self.file_set.cover_letter,
+                    scope=scope,
                 )
 
     def click(self, field: FormField) -> None:
+        page = self.browser_session.page()
+        scope = field_scope(page, field)
         button_locator = locate_by_accessible_name(
-            self.browser_session.page(),
+            scope,
             field.accessible_name,
             field.role,
         )
@@ -373,8 +386,9 @@ class GreenHouseFiller(BaseApplier):
 
     def submit(self, button_info: FormField) -> None:
         page = self.browser_session.page()
+        scope = field_scope(page, button_info)
         submit_button_locator = locate_by_accessible_name(
-            page,
+            scope,
             button_info.accessible_name,
             "button",
         )

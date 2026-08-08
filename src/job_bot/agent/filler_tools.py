@@ -8,7 +8,8 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from langchain_community.tools import BaseTool, tool
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Frame, Page, expect
+from structlog import get_logger
 
 from job_bot.config import settings
 from job_bot.data.schemas import DropdownOption, DropdownSnapshot, FormField, PageInspection
@@ -59,7 +60,7 @@ def fill_text_field(
 
 
 def locate_by_accessible_name(
-    page: Page,
+    page: Page | Frame,
     accessible_name: str,
     role: str | None = None,
 ) -> Locator:
@@ -97,7 +98,7 @@ class AmbiguousOptionError(DropdownError):
 
 
 def extract_dropdown_options(
-    page: Page,
+    page: Page | Frame,
     dropdown: Locator,
     *,
     timeout: float = 5_000,
@@ -171,7 +172,7 @@ def _extract_native_options(
 
 
 def _extract_custom_options(
-    page: Page,
+    page: Page | Frame,
     dropdown: Locator,
     *,
     timeout: float,
@@ -268,7 +269,7 @@ def _read_custom_options(listbox: Locator) -> list[DropdownOption]:
 
 
 def select_dropdown_option(
-    page: Page,
+    page: Page | Frame,
     dropdown: Locator,
     option_label: str,
     regulator: Callable[[str], str] | None = None,
@@ -377,29 +378,50 @@ def _infer_field_key(field: dict[str, Any]) -> str:
     """
     name = " ".join(
         str(field.get(key) or "")
-        for key in ("accessible_name", "input_name", "element_id", "placeholder")
+        for key in (
+            "accessible_name",
+            "input_name",
+            "element_id",
+            "placeholder",
+            "group_label",
+        )
     ).casefold()
     group = str(field.get("group_label") or "").casefold()
     tag = str(field.get("tag") or "").casefold()
     input_type = str(field.get("input_type") or "").casefold()
 
+    # Links and ordinary buttons are page navigation, social links, upload
+    # triggers, or other chrome. Do not classify them as applicant data merely
+    # because their text contains words such as "LinkedIn" or "resume".
+    if tag == "a":
+        return "unknown"
+
     # Consent questions often mention the applicant's phone number while asking
     # for a Yes/No communications preference. Classify their purpose before the
     # broader contact-field rules inspect words such as "phone" or "telephone".
-    if "consent" in name and any(
-        marker in name for marker in ("communication", "sms", "text message", "phone message")
+    if any(marker in name for marker in ("consent", "opt-in", "opt in")) and any(
+        marker in name
+        for marker in ("communication", "sms", "text message", "phone message", "whatsapp")
     ):
         return "communications_consent"
     if "country" in name and "phone" in group:
         return "phone_country"
     if input_type == "tel":
         return "phone"
-    if input_type == "file" and ("resume" in group or "cv" in group):
+    if input_type == "file" and any(marker in name for marker in ("resume", "cv")):
         return "attach_resume_button"
-    if input_type == "file" and "cover letter" in group:
+    if input_type == "file" and "cover letter" in name:
         return "attach_cover_letter_button"
-    if input_type == "submit" or (tag == "button" and "submit application" in name):
+    if input_type == "submit" or (
+        tag == "button"
+        and any(marker in name for marker in ("submit application", "submit my application"))
+    ):
         return "submit_button"
+    if tag == "button":
+        return "unknown"
+
+    if input_type == "email":
+        return "email"
 
     rules = (
         (("first name", "first_name", "firstname"), "first_name"),
@@ -410,44 +432,135 @@ def _infer_field_key(field: dict[str, Any]) -> str:
         (("github",), "github_url"),
         (("portfolio",), "portfolio_url"),
         (("website",), "website_url"),
-        (("sponsorship",), "requires_sponsorship"),
+        (("address line 1", "address_line_1", "street address"), "address_line_1"),
+        (("address line 2", "address_line_2", "apartment", "suite"), "address_line_2"),
+        (("postal code", "postal_code", "zip code", "zipcode"), "postal_code"),
+        (("sponsorship", "sponsor you", "work permit"), "requires_sponsorship"),
         (("authorized to work", "authorization to work"), "authorized_to_work"),
+        (("visa status", "immigration status"), "visa_status"),
         (("salary",), "desired_salary"),
+        (
+            ("available_start_date", "available to start", "earliest start", "availability date"),
+            "available_start_date",
+        ),
+        (("willing to relocate", "relocation"), "willing_to_relocate"),
+        (
+            ("how did you hear", "referral source", "job_application[source]", "source_id"),
+            "referral_source",
+        ),
         (("veteran",), "veteran_status"),
         (("disability",), "disability_status"),
         (("hispanic", "latino"), "is_hispanic_or_latino"),
+        (("race", "ethnicity"), "race"),
         (("gender",), "gender"),
-        (("resume", "cv"), "attach_resume_button"),
-        (("cover letter",), "attach_cover_letter_button"),
-        (("country",), "country"),
+        (("privacy consent", "privacy policy"), "privacy_consent"),
+        (("terms and conditions", "terms acknowledgement"), "terms_acknowledgement"),
     )
     # Match city as an identifier or word, not as a substring of words such as
     # "ethnicity". Underscores and hyphens are intentionally valid boundaries
     # so Greenhouse identifiers such as ``location_city`` still match.
     if re.search(r"(?<![a-z])city(?![a-z])", name):
         return "city"
+    if re.search(r"(?<![a-z])state(?![a-z])", name) and "united states" not in name:
+        return "state"
     for needles, field_key in rules:
         if any(needle in name for needle in needles):
             return field_key
+    if "country" in name and input_type not in {"checkbox", "radio"}:
+        return "country"
     return "unknown"
+
+
+def _is_application_scope(fields: list[dict[str, Any]]) -> bool:
+    """Return whether one document contains a likely job application form."""
+    keys = {str(field.get("field_key")) for field in fields}
+    identity_count = len(keys & {"first_name", "last_name", "email", "phone"})
+    has_material = bool(keys & {"attach_resume_button", "attach_cover_letter_button"})
+    has_submit = "submit_button" in keys
+    fillable_count = sum(
+        field.get("interaction_strategy") not in {"click", "unsupported"}
+        and str(field.get("input_type") or "").casefold() != "hidden"
+        for field in fields
+    )
+    form_hint = any(
+        any(
+            marker in str(field.get(key) or "").casefold()
+            for marker in ("application", "greenhouse", "job_app")
+        )
+        for field in fields
+        for key in ("form_id", "form_action", "frame_url")
+    )
+    return (
+        identity_count >= 2
+        or (identity_count >= 1 and has_material)
+        or (has_submit and fillable_count >= 2)
+        or (form_hint and fillable_count >= 3)
+    )
+
+
+def _application_fields(fields: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Keep controls belonging to the application and classify custom questions."""
+    core_form_ids = {
+        str(field["form_id"])
+        for field in fields
+        if field.get("form_id")
+        and field.get("field_key") not in {"unknown", "application-irrelevant"}
+    }
+    result: list[dict[str, Any]] = []
+    for field in fields:
+        input_type = str(field.get("input_type") or "").casefold()
+        strategy = str(field.get("interaction_strategy") or "unsupported")
+        has_identity = any(
+            field.get(key) for key in ("accessible_name", "input_name", "element_id", "test_id")
+        )
+        if input_type == "hidden" or not field.get("enabled", True):
+            continue
+        if not has_identity:
+            continue
+        if core_form_ids and field.get("form_id") not in core_form_ids:
+            continue
+        if strategy == "click" and field.get("field_key") != "submit_button":
+            continue
+        if strategy == "unsupported":
+            continue
+        if not field.get("visible", True) and input_type not in {"file", "radio", "checkbox"}:
+            continue
+        if field.get("field_key") == "unknown":
+            field["field_key"] = "custom_question"
+        result.append(field)
+    return result
+
+
+def field_scope(page: Page, field: FormField) -> Page | Frame:
+    """Resolve the Playwright document that owns an inspected field."""
+    if not field.frame_url or field.frame_url == page.url:
+        return page
+    frames = getattr(page, "frames", [])
+    if not isinstance(frames, (list, tuple)):
+        return page
+    exact = [frame for frame in frames if frame.url == field.frame_url]
+    if field.frame_name:
+        named = [frame for frame in exact if frame.name == field.frame_name]
+        if named:
+            return named[0]
+    return exact[0] if exact else page
 
 
 def inspect_page(page: Page) -> PageInspection:
     """Inspect interactive controls in the active Playwright page.
 
-    The browser computes DOM- and accessibility-derived facts in one pass.  No
-    network lookup or language-model inference is involved, so the returned
-    roles and element identities describe the same page that will be filled.
+    The browser computes DOM- and accessibility-derived facts in every attached
+    frame. No network lookup or language-model inference is involved, so the
+    returned roles and element identities describe the documents that will be
+    filled.
 
     Args:
-        page: The active Playwright page whose top-level document should be
-            inspected for interactive application controls.
+        page: The active Playwright page and its attached frames.
 
     Returns:
         Validated metadata for every discovered interactive control.
     """
-    raw_fields = page.evaluate(
-        r"""
+    inspection_script = r"""
         async () => {
           const clean = value => (value || '').replace(/\s+/g, ' ').trim();
           const textByIds = value => clean(value).split(' ').filter(Boolean)
@@ -459,7 +572,11 @@ def inspect_page(page: Page) -> PageInspection:
               ? [...element.labels].map(label => clean(label.innerText || label.textContent))
               : [];
             const referenced = textByIds(element.getAttribute('aria-labelledby'));
-            return [...new Set([...native, ...referenced].filter(Boolean))];
+            const wrappingLabel = element.closest('label');
+            const wrapped = wrappingLabel
+              ? [clean(wrappingLabel.innerText || wrappingLabel.textContent)]
+              : [];
+            return [...new Set([...native, ...referenced, ...wrapped].filter(Boolean))];
           };
           const accessibleName = (element, labels) => clean(
             element.getAttribute('aria-label')
@@ -471,9 +588,12 @@ def inspect_page(page: Page) -> PageInspection:
               : '')
           ).replace(/\s*\*\s*$/, '');
           const groupFor = element => {
-            const group = element.closest('fieldset, [role="group"]');
+            const group = element.closest('fieldset, [role="group"]') || element.closest(
+              '.field, .field-container, .application-question, .question, '
+              + '[data-field], [data-testid*="field"]'
+            );
             if (!group) return {key: null, label: null, required: false};
-            const legend = group.querySelector(':scope > legend');
+            const legend = group.querySelector(':scope > legend, :scope > label, :scope > .label');
             const referenced = textByIds(group.getAttribute('aria-labelledby'));
             return {
               key: group.id || group.getAttribute('name') || null,
@@ -554,6 +674,7 @@ def inspect_page(page: Page) -> PageInspection:
               accessible_name: name || null,
               labels,
               placeholder: element.getAttribute('placeholder'),
+              href: tag === 'a' ? element.href || null : null,
               current_value: value,
               uploaded_file: uploadedFile,
               options: isNativeSelect ? [...element.options].map(option => ({
@@ -566,6 +687,8 @@ def inspect_page(page: Page) -> PageInspection:
                 element.required
                 || element.getAttribute('aria-required') === 'true'
                 || group.required
+                || labels.some(label => /\*\s*$/.test(label))
+                || /\*\s*$/.test(group.label || '')
               ),
               visible: Boolean(element.getClientRects().length),
               enabled: !Boolean(
@@ -578,6 +701,7 @@ def inspect_page(page: Page) -> PageInspection:
               checked: type === 'checkbox' || type === 'radio' ? Boolean(element.checked) : null,
               multiple: Boolean(element.multiple),
               form_id: element.form ? element.form.id || null : null,
+              form_action: element.form ? element.form.action || null : null,
               group_key: group.key,
               group_label: group.label,
               component: isCombobox && name.toLowerCase().includes('country')
@@ -590,11 +714,51 @@ def inspect_page(page: Page) -> PageInspection:
           }));
         }
         """
-    )
+
+    frame_objects = getattr(page, "frames", None)
+    targets: list[Any]
+    if isinstance(frame_objects, (list, tuple)) and frame_objects:
+        targets = list(frame_objects)
+    else:
+        # Keeps lightweight Page test doubles and older wrappers compatible.
+        targets = [page]
+
+    fields_by_document: list[list[dict[str, Any]]] = []
+    for target in targets:
+        try:
+            raw_fields = target.evaluate(inspection_script)
+        except Exception as exc:  # A detached or sandboxed frame must not abort inspection.
+            get_logger().debug(
+                "Skipping inaccessible frame during form inspection",
+                frame_url=getattr(target, "url", None),
+                error=str(exc)[:200],
+            )
+            continue
+        for raw_field in raw_fields:
+            raw_field["field_key"] = _infer_field_key(raw_field)
+        fields_by_document.append(raw_fields)
+
+    application_documents = [
+        document for document in fields_by_document if _is_application_scope(document)
+    ]
+    if application_documents:
+        raw_fields = [
+            field for document in application_documents for field in _application_fields(document)
+        ]
+    else:
+        # On a job-description page, retain visible navigation controls so the
+        # readiness agent can find an Apply link without ingesting cookie UI.
+        raw_fields = [
+            field
+            for document in fields_by_document
+            for field in document
+            if field.get("visible", True)
+            and field.get("enabled", True)
+            and str(field.get("input_type") or "").casefold() != "hidden"
+        ]
 
     fields: list[FormField] = []
     for raw_field in raw_fields:
-        raw_field["field_key"] = _infer_field_key(raw_field)
         uploaded_file = raw_field.get("uploaded_file")
         if uploaded_file is not None:
             uploaded_file["content"] = base64.b64decode(
@@ -602,7 +766,10 @@ def inspect_page(page: Page) -> PageInspection:
                 validate=True,
             )
         fields.append(FormField.model_validate(raw_field))
-    return PageInspection(form_fields=fields, url=page.url)
+    page_url = page.url if isinstance(page.url, str) else ""
+    if not page_url:
+        page_url = next((field.frame_url for field in fields if field.frame_url), "")
+    return PageInspection(form_fields=fields, url=page_url)
 
 
 def _dropdown_option_cache_key(
@@ -627,7 +794,7 @@ def _dropdown_option_cache_key(
 
 @AppRedisCache.cached(key_builder=_dropdown_option_cache_key, ttl=60 * 60 * 24 * 7)
 def llm_infer_correct_dropdown_option(
-    page: Page,
+    page: Page | Frame,
     locator: Locator,
     expected_value: str,
 ) -> str | None:

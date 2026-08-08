@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import TypeAlias
 
 from playwright.sync_api import (
+    Frame,
     Locator,
     Page,
 )
@@ -82,10 +83,11 @@ def upload_greenhouse_resume(
     page: Page,
     file: FileSource,
     *,
+    scope: Page | Frame | None = None,
     timeout: float = 5_000,
 ) -> None:
     """Upload a resume on a Greenhouse form without matching a global button."""
-    resume_input = page.locator('input[type="file"]#resume')
+    resume_input = (scope or page).locator('input[type="file"]#resume')
     attach_button = resume_input.locator("xpath=preceding-sibling::button[1]")
 
     click_and_upload_file(
@@ -100,10 +102,11 @@ def upload_greenhouse_cover_letter(
     page: Page,
     file: FileSource,
     *,
+    scope: Page | Frame | None = None,
     timeout: float = 5_000,
 ) -> None:
     """Upload a cover letter on a Greenhouse form without matching a global button."""
-    cover_letter_input = page.locator('input[type="file"]#cover_letter')
+    cover_letter_input = (scope or page).locator('input[type="file"]#cover_letter')
     attach_button = cover_letter_input.locator("xpath=preceding-sibling::button[1]")
 
     click_and_upload_file(

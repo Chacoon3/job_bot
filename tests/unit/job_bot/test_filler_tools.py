@@ -64,6 +64,46 @@ def test_infer_field_key_recognizes_city_identifier_boundaries() -> None:
     assert _infer_field_key({"input_name": "job_application[location_city]"}) == "city"
 
 
+def test_infer_field_key_does_not_classify_social_link_as_candidate_profile() -> None:
+    assert (
+        _infer_field_key(
+            {
+                "tag": "a",
+                "accessible_name": "Company LinkedIn page",
+                "href": "https://linkedin.com/company/example",
+            }
+        )
+        == "unknown"
+    )
+
+
+def test_infer_field_key_supports_common_greenhouse_address_fields() -> None:
+    assert _infer_field_key({"input_name": "job_application[address_line_1]"}) == "address_line_1"
+    assert _infer_field_key({"accessible_name": "State"}) == "state"
+    assert _infer_field_key({"accessible_name": "ZIP Code"}) == "postal_code"
+
+
+def test_infer_field_key_treats_country_checkbox_group_as_custom() -> None:
+    assert (
+        _infer_field_key(
+            {
+                "accessible_name": "Canada",
+                "input_name": "question_123[]",
+                "input_type": "checkbox",
+                "group_label": "Select all countries where you anticipate working",
+            }
+        )
+        == "unknown"
+    )
+
+
+def test_infer_field_key_does_not_confuse_employment_start_date_with_availability() -> None:
+    assert _infer_field_key({"accessible_name": "Start date month"}) == "unknown"
+    assert _infer_field_key({"accessible_name": "When are you available to start?"}) == (
+        "available_start_date"
+    )
+
+
 def test_infer_field_key_only_classifies_resume_file_input_as_attachment() -> None:
     resume_group = "Resume/CV*"
 
