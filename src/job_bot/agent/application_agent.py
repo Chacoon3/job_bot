@@ -25,6 +25,8 @@ from job_bot.utils.hash_helper import model_schema_key
 
 ANSWER_CACHE_VERSION = 1
 ANSWER_CACHE_TTL_SECONDS = 60 * 60 * 24 * 7
+APPLICATION_READY_CACHE_VERSION = 1
+APPLICATION_READY_CACHE_TTL_SECONDS = 60 * 60 * 24 * 7
 
 
 def _tool_cache_payload(tool: BaseTool) -> dict[str, Any]:
@@ -179,6 +181,38 @@ class ApplicationReadyAnswer(BaseModel):
     accessible_name: str | None = None
 
 
+def _application_ready_cache_key(
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> str:
+    """Key readiness checks by the inspection and schemas that define it."""
+    bound = inspect.signature(func).bind(*args, **kwargs)
+    model: BaseChatModel = bound.arguments["model"]
+    inspection: PageInspection = bound.arguments["inspection"]
+    payload = {
+        "cache_version": APPLICATION_READY_CACHE_VERSION,
+        "model": model_fingerprint(model),
+        "inspection": inspection.model_dump(mode="json"),
+        "schemas": {
+            "inspection": model_schema_key(PageInspection),
+            "answer": model_schema_key(ApplicationReadyAnswer),
+        },
+    }
+    canonical = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    )
+    digest = hashlib.sha256(canonical.encode()).hexdigest()
+    return f"agent_check_application_ready_v{APPLICATION_READY_CACHE_VERSION}_{digest}"
+
+
+@AppRedisCache.cached(
+    key_builder=_application_ready_cache_key,
+    ttl=APPLICATION_READY_CACHE_TTL_SECONDS,
+)
 def agent_check_application_ready(
     model: BaseChatModel, inspection: PageInspection
 ) -> ApplicationReadyAnswer:
@@ -197,19 +231,21 @@ def agent_check_application_ready(
     msg = [
         SystemMessage(
             content=(
-                "You are a browser automation assistant."
+                "You are a browser automation assistant. "
                 "You will be given a list of form fields that the current web page contains. "
-                "Your task is to analyze the form fields and determine whether the current web page "
-                "is the application page."
-                "The application page is the page where the user can fill out the form fields and submit their application."
+                "Analyze the form fields and determine whether the current web page is the "
+                "application page. The application page is where the user can fill out the form "
+                "fields and submit their application. "
                 "In case the web page is not the application page, you should return 'not_ready', "
-                "and also check if there is any link or button on the page that can lead to the application page. "
-                "If there is such a link or button, you should return 'not_ready' and provide the accessible name of the link or button that can lead to the application page."
+                "and also check if there is any link or button on the page that can lead to the "
+                "application page. If there is such a link or button, return 'not_ready' and "
+                "provide the accessible name of that control."
             )
         ),
         HumanMessage(
             content=(
-                "Based on the information about the form fields, determine whether the current web page is the application page. "
+                "Based on the form fields, determine whether the current web page is the "
+                "application page. "
                 f"The form fields are as follows:\n{fields_as_json}"
             )
         ),
