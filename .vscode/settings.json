@@ -23,12 +23,11 @@
     "tests"
   ],
   "editor.formatOnSave": true,
+  "editor.codeActionsOnSave": {
+    "source.organizeImports": "explicit"
+  },
   "pylint.enabled": true,
   "pylint.cwd": "${workspaceFolder}",
-  "isort.args": [
-    "--profile",
-    "black"
-  ],
   "github.copilot.chat.commitMessageGeneration.instructions": [
     {
       "file": ".github/skills/concise-commit-message/SKILL.md"
