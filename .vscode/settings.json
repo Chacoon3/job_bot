@@ -26,6 +26,17 @@
   "editor.codeActionsOnSave": {
     "source.organizeImports": "explicit"
   },
+  "[python]": {
+    "editor.defaultFormatter": "ms-python.black-formatter", // Or your preferred formatter
+    "editor.formatOnSave": true,
+    "editor.codeActionsOnSave": {
+      "source.organizeImports": "explicit"
+    }
+  },
+  "isort.args": [
+    "--profile",
+    "black"
+  ],
   "pylint.enabled": true,
   "pylint.cwd": "${workspaceFolder}",
   "github.copilot.chat.commitMessageGeneration.instructions": [
@@ -33,5 +44,5 @@
       "file": ".github/skills/concise-commit-message/SKILL.md"
     }
   ],
-  "chat.permissions.default": "autopilot"
+  "chat.permissions.default": "autopilot",
 }
