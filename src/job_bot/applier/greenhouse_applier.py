@@ -13,9 +13,12 @@ from job_bot.agent.application_agent import (
     agent_infer_post_application_status,
 )
 from job_bot.agent.applier import BaseApplier
-from job_bot.agent.dropdown_regulator import get_dropdown_regulator_by_field_key
-from job_bot.agent.file_upload import upload_greenhouse_cover_letter, upload_greenhouse_resume
-from job_bot.agent.filler_tools import (
+from job_bot.data.schemas import FormAnswer, FormField, JobFormFieldKey, UploadableFile, YesNoOption
+from job_bot.exceptions import IncompleteApplicationError
+from job_bot.llm import OpenAILLMProvider
+from job_bot.tool_set.dropdown_regulator import get_dropdown_regulator_by_field_key
+from job_bot.tool_set.file_upload import upload_greenhouse_cover_letter, upload_greenhouse_resume
+from job_bot.tool_set.filler_tools import (
     build_greenhouse_tools,
     field_scope,
     fill_text_field,
@@ -23,9 +26,6 @@ from job_bot.agent.filler_tools import (
     locate_by_accessible_name,
     select_dropdown_option,
 )
-from job_bot.data.schemas import FormAnswer, FormField, JobFormFieldKey, UploadableFile, YesNoOption
-from job_bot.exceptions import IncompleteApplicationError
-from job_bot.llm import OpenAILLMProvider
 from job_bot.utils.browser_tools import BrowserSession
 from job_bot.utils.file_tools import is_same_file_content
 

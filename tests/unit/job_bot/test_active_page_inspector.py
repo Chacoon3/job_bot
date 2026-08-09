@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from job_bot.agent.filler_tools import inspect_page as inspect_active_page
+from job_bot.tool_set.filler_tools import inspect_page as inspect_active_page
 
 
 def _raw_control(**overrides):

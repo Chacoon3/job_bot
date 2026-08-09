@@ -3,7 +3,16 @@ from typing import get_args
 
 import pytest
 
-from job_bot.agent.dropdown_regulator import (
+from job_bot.data.schemas import (
+    DisabilityOption,
+    DisabilityStatusOption,
+    GenderOption,
+    RaceEthnicityOption,
+    VeteranOption,
+    VeteranStatusOption,
+    YesNoOption,
+)
+from job_bot.tool_set.dropdown_regulator import (
     get_dropdown_regulator_by_field_key,
     match_disability_option,
     match_disability_status_option,
@@ -15,15 +24,6 @@ from job_bot.agent.dropdown_regulator import (
     match_yes_no_option,
     regulate_country,
     regulate_phone_country_code,
-)
-from job_bot.data.schemas import (
-    DisabilityOption,
-    DisabilityStatusOption,
-    GenderOption,
-    RaceEthnicityOption,
-    VeteranOption,
-    VeteranStatusOption,
-    YesNoOption,
 )
 
 

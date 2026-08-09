@@ -2,7 +2,8 @@ import re
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from job_bot.agent.filler_tools import (
+from job_bot.data.schemas import DropdownSnapshot
+from job_bot.tool_set.filler_tools import (
     _dropdown_option_cache_key,
     _infer_field_key,
     fill_text_field,
@@ -10,7 +11,6 @@ from job_bot.agent.filler_tools import (
     llm_infer_correct_dropdown_option,
     select_dropdown_option,
 )
-from job_bot.data.schemas import DropdownSnapshot
 
 
 def test_fill_text_field_accepts_canonical_phone_match() -> None:
