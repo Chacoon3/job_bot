@@ -7,7 +7,7 @@ argument-hint: 'Describe the change being committed'
 # Concise Commit Message
 
 ## Outcome
-Produce a clear commit message whose items use the required bracketed type format and whose complete text has at most 30 words.
+Produce a clear commit message whose items use the required bracketed type format and whose complete text has at most 40 words.
 
 ## When to Use
 - Drafting a Git commit message.
@@ -24,16 +24,16 @@ Produce a clear commit message whose items use the required bracketed type forma
 	```
 
 4. Use one item for a focused change. Add a separate item only when it communicates a distinct, necessary change.
-5. Count all words in the complete message. Rewrite until it contains 30 words or fewer.
-6. Check the repository commit instructions: keep the subject under 30 characters, do not end it with a period, and include a body only for non-obvious changes.
+5. Count all words in the complete message. Rewrite until it contains 40 words or fewer.
+6. Check the repository commit instructions: keep the subject under 40 characters, do not end it with a period, and include a body only for non-obvious changes.
 
 ## Rules
 - Every item starts with a bracketed type followed by a colon and a space.
 - Use imperative mood and concrete language.
-- Keep the complete commit message to 30 words or fewer.
+- Keep the complete commit message to 40 words or fewer.
 - Do not use vague summaries such as `update code` or `fix stuff`.
 - Prefer a standard conventional type. Use `devops` for infrastructure, deployment, or operational changes when no more specific type fits.
-- The first item is the subject and must also satisfy the repository's under-30-character subject limit.
+- The first item is the subject and must also satisfy the repository's under-40-character subject limit.
 
 ## Examples
 
@@ -68,5 +68,5 @@ feat: add job search endpoint
 ## Completion Checks
 - Every item matches `[<type>]: <message>`.
 - Each type accurately describes its change.
-- The complete message contains 30 words or fewer.
-- The subject is imperative, specific, has no trailing period, and is under 30 characters.
+- The complete message contains 40 words or fewer.
+- The subject is imperative, specific, has no trailing period, and is under 40 characters.
