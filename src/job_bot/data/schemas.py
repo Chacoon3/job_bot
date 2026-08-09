@@ -328,7 +328,7 @@ class InspectedFile(BaseModel):
 
 
 class FormField(BaseModel):
-    # 内部稳定标识，不一定等于 DOM id
+
     field_key: JobFormFieldKey | None = None
 
     interaction_strategy: InteractionStrategy = "unsupported"

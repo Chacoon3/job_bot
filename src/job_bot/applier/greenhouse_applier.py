@@ -1,6 +1,7 @@
 import re
 import time
 from typing import Any
+from urllib.parse import parse_qs, urlencode, urlparse
 
 from playwright.sync_api import Response, expect
 from structlog import get_logger
@@ -41,6 +42,68 @@ def _is_submission_response(response: Response) -> bool:
         "fetch",
         "xhr",
     }
+
+
+def _greenhouse_embed_candidates(job_url: str) -> list[str]:
+    """Build likely direct Greenhouse application URLs from a wrapped job URL."""
+    parsed = urlparse(job_url.strip().rstrip(","))
+    query = parse_qs(parsed.query)
+    raw_job_id = (query.get("gh_jid") or query.get("token") or [""])[0]
+    job_id_match = re.match(r"\d+", raw_job_id)
+    if job_id_match is None:
+        return []
+    job_id = job_id_match.group(0)
+
+    board_candidates: list[str] = []
+    explicit_board = (query.get("for") or [""])[0].strip()
+    if explicit_board:
+        board_candidates.append(explicit_board)
+
+    host = (parsed.hostname or "").casefold()
+    path_parts = [part for part in parsed.path.split("/") if part]
+    if host == "job-boards.greenhouse.io" and path_parts and path_parts[0] != "embed":
+        board_candidates.append(path_parts[0])
+
+    ignored_labels = {
+        "www",
+        "careers",
+        "career",
+        "jobs",
+        "job",
+        "apply",
+        "job-boards",
+        "greenhouse",
+        "com",
+        "org",
+        "net",
+        "co",
+        "io",
+    }
+    host_labels = [label for label in host.split(".") if label not in ignored_labels]
+    if host_labels:
+        company_label = host_labels[-1]
+        board_candidates.append(company_label)
+        for suffix in ("hq", "inc", "labs"):
+            if company_label.endswith(suffix) and len(company_label) > len(suffix):
+                board_candidates.append(company_label[: -len(suffix)])
+
+    result: list[str] = []
+    for board in board_candidates:
+        normalized_board = re.sub(r"[^a-z0-9_-]", "", board.casefold())
+        if not normalized_board:
+            continue
+        candidate = "https://job-boards.greenhouse.io/embed/job_app?" + urlencode(
+            {"token": job_id, "for": normalized_board, "gh_jid": job_id}
+        )
+        if candidate not in result:
+            result.append(candidate)
+    return result
+
+
+def _inspection_has_application_form(inspection: Any) -> bool:
+    """Return whether an inspection contains the core controls of an application."""
+    keys = {field.field_key for field in inspection.form_fields}
+    return "submit_button" in keys and len(keys & {"first_name", "last_name", "email"}) >= 2
 
 
 def _has_correct_value(field: FormField, expected_value: object) -> bool:
@@ -127,7 +190,35 @@ def _has_correct_value(field: FormField, expected_value: object) -> bool:
     return False
 
 
-class GreenHouseFiller(BaseApplier):
+class GreenHouseApplier(BaseApplier):
+
+    def open_application_page(self, browser_session: BrowserSession) -> None:
+        """Open a direct Greenhouse form when the employer wrapper is unavailable."""
+        page = browser_session.page()
+        for candidate in _greenhouse_embed_candidates(self.job_url):
+            try:
+                response = page.goto(candidate, wait_until="domcontentloaded")
+                if response is not None and response.status >= 400:
+                    continue
+                page.wait_for_timeout(1500)
+                if _inspection_has_application_form(inspect_page(page)):
+                    get_logger().info(
+                        "Opened direct Greenhouse application",
+                        application_url=candidate,
+                    )
+                    return
+            except Exception as exc:
+                get_logger().debug(
+                    "Direct Greenhouse application candidate failed",
+                    application_url=candidate,
+                    error=str(exc)[:200],
+                )
+
+        response = page.goto(self.job_url.rstrip(","), wait_until="domcontentloaded")
+        if response is not None and response.status >= 400:
+            raise IncompleteApplicationError(
+                f"Job page returned HTTP {response.status}; no direct Greenhouse form was found."
+            )
 
     def get_answer(self, field_key: JobFormFieldKey) -> Any:
         """Get the answer for a given field key."""
@@ -399,7 +490,7 @@ class GreenHouseFiller(BaseApplier):
         # response cannot race past us, and do not return until its body is complete.
         with page.expect_response(
             _is_submission_response,
-            timeout=30_000,
+            timeout=10_000,
         ) as response_info:
             submit_button_locator.click()
 
@@ -448,9 +539,7 @@ class GreenHouseFiller(BaseApplier):
     def apply(self) -> None:
 
         with self.browser_session as browser_session:
-            page = browser_session.page()
-
-            page.goto(self.job_url, wait_until="domcontentloaded")
+            self.open_application_page(browser_session)
             time.sleep(3)
 
             try:

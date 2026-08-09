@@ -16,6 +16,7 @@ from job_bot.data.schemas import (
     AgentInferredFormAnswer,
     FormAnswer,
     FormField,
+    JobFormFieldKey,
     PageInspection,
     User,
 )
@@ -254,3 +255,40 @@ def agent_check_application_ready(
     model = model.with_structured_output(ApplicationReadyAnswer)
     resp = model.invoke(msg)
     return resp
+
+
+def agent_server_side_inspect_page(model: BaseChatModel, page_url: str) -> PageInspection:
+    """
+    Ask the agent to inspect the page and return the form fields.
+
+    Args:
+        model (BaseChatModel): The chat model to use for the agent.
+        page_url (str): The URL of the page to inspect.
+
+    Returns:
+        PageInspection: The inspection result containing form fields.
+    """
+    model_with_tools = model.bind_tools([{"type": "web_search"}])
+    runtime = _Runtime(model=model, model_with_browser_tools=model_with_tools)
+
+    state = _State(
+        messages=[
+            SystemMessage(
+                content=(
+                    "You are a browser automation assistant. "
+                    "Your task is to inspect the web page and identify all interactive html elements and form fields present on "
+                    "the page. Return the form fields in a structured format."
+                    "For each item, you should also assign a field_key to the form. "
+                    "Field key indicates the type of form field, such as 'first_name', 'last_name', 'email', 'phone_number', etc. "
+                    f"The full list of field_key include: {', '.join(list(JobFormFieldKey))}. "
+                )
+            ),
+            HumanMessage(content=f"Inspect the page at URL: {page_url}"),
+        ],
+        structured_output_type=PageInspection,
+    )
+
+    result = get_react_agent_with_structured_output().invoke(state, context=runtime)
+    return (
+        result["structured_output"] if result["structured_output"] else PageInspection(url=page_url)
+    )

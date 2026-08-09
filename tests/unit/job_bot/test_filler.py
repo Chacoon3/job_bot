@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from job_bot.applier.greenhouse_applier import GreenHouseFiller
+from job_bot.applier.greenhouse_applier import GreenHouseApplier
 from job_bot.data.schemas import FormField
 
 
@@ -28,7 +28,7 @@ def test_greenhouse_filler_uses_the_active_page(monkeypatch) -> None:
         Mock(return_value=visible_assertion),
     )
 
-    filler = GreenHouseFiller(Mock(), Mock(), "https://example.com/apply")
+    filler = GreenHouseApplier(Mock(), Mock(), "https://example.com/apply")
     filler.browser_session = browser_session
 
     (filler.fill(field, "Zizheng"))
@@ -67,7 +67,7 @@ def test_greenhouse_filler_uses_the_inspected_child_frame(monkeypatch) -> None:
         "job_bot.applier.greenhouse_applier.expect",
         Mock(return_value=SimpleNamespace(to_be_visible=Mock())),
     )
-    filler = GreenHouseFiller(Mock(), Mock(), "https://company.example/jobs/123")
+    filler = GreenHouseApplier(Mock(), Mock(), "https://company.example/jobs/123")
     filler.browser_session = browser_session
 
     filler.fill(field, "Zizheng")

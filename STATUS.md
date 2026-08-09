@@ -2,6 +2,7 @@
 
 ## Current goal
 
+- initial logic to verify job is still there
 - complete llm infer application result
 - implement job finder to find more jobs to apply
 

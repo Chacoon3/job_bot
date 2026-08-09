@@ -40,7 +40,7 @@ class _Runtime(BaseModel):
     model_config = ConfigDict(arbitrary_types_allowed=True)
 
     model: BaseChatModel
-    model_with_browser_tools: Runnable[LanguageModelInput, AIMessage]
+    model_with_browser_tools: Runnable[LanguageModelInput, AIMessage] | None = None
     tool_registry: dict[str, BaseTool] = Field(default_factory=dict)
 
 

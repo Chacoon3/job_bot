@@ -3,7 +3,8 @@ from unittest.mock import MagicMock, Mock
 
 from job_bot.agent.application_agent import ApplicationReadyAnswer
 from job_bot.applier.greenhouse_applier import (
-    GreenHouseFiller,
+    GreenHouseApplier,
+    _greenhouse_embed_candidates,
     _has_correct_value,
     _is_submission_response,
 )
@@ -18,6 +19,47 @@ def _field(**overrides: object) -> FormField:
     }
     values.update(overrides)
     return FormField(**values)
+
+
+def test_greenhouse_embed_candidates_resolves_coinbase_wrapper_url() -> None:
+    assert _greenhouse_embed_candidates(
+        "https://www.coinbase.com/careers/positions/7997420?gh_jid=7997420,"
+    )[0] == (
+        "https://job-boards.greenhouse.io/embed/job_app?"
+        "token=7997420&for=coinbase&gh_jid=7997420"
+    )
+
+
+def test_open_application_page_uses_working_direct_greenhouse_form(monkeypatch) -> None:
+    page = Mock()
+    page.goto.return_value = SimpleNamespace(status=200)
+    browser_session = Mock()
+    browser_session.page.return_value = page
+    inspection = SimpleNamespace(
+        form_fields=[
+            _field(field_key="first_name"),
+            _field(field_key="email"),
+            _field(field_key="submit_button"),
+        ]
+    )
+    monkeypatch.setattr(
+        "job_bot.applier.greenhouse_applier.inspect_page",
+        Mock(return_value=inspection),
+    )
+    filler = GreenHouseApplier(
+        Mock(),
+        Mock(),
+        "https://www.coinbase.com/careers/positions/7997420?gh_jid=7997420",
+    )
+
+    filler.open_application_page(browser_session)
+
+    page.goto.assert_called_once_with(
+        "https://job-boards.greenhouse.io/embed/job_app?"
+        "token=7997420&for=coinbase&gh_jid=7997420",
+        wait_until="domcontentloaded",
+    )
+    page.wait_for_timeout.assert_called_once_with(1500)
 
 
 def test_has_correct_value_requires_the_rendered_value_to_match() -> None:
@@ -216,7 +258,7 @@ def test_ensure_on_application_page_supports_link_or_button(monkeypatch) -> None
     )
     monkeypatch.setattr("job_bot.applier.greenhouse_applier.time.sleep", Mock())
 
-    filler = GreenHouseFiller(Mock(), Mock(), "https://example.com/job")
+    filler = GreenHouseApplier(Mock(), Mock(), "https://example.com/job")
     filler.ensure_on_application_page(browser_session)
 
     assert locate.call_args_list == [

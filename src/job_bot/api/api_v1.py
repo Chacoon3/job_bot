@@ -7,10 +7,6 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from job_bot.api.dependencies import get_session, require_browser_automation
-from job_bot.applier.flow import (
-    JobQuery,
-    find_jobs,
-)
 from job_bot.data.schemas import JobEntrySchema, User
 from job_bot.db.job_models import Job
 from job_bot.db.upsert import batched_upsert
@@ -100,22 +96,4 @@ def load_jobs(
     )
     session.commit()
 
-    return jobs
-
-
-@router.get("/find_jobs")
-def api_find_jobs() -> list[JobEntrySchema]:
-
-    criteria = JobQuery(
-        job_title="Software Engineer",
-        year_of_experience_minimum=1,
-        year_of_experience_maximum=4,
-        job_location="United States",
-        pay_range_minimum=130000,
-        pay_range_maximum=180000,
-        key_words=["Python", "C#", "Cloud", "Agents", "LangChain", "Backend"],
-        posted_since=datetime.now() - timedelta(days=30),
-    )
-
-    jobs = find_jobs(criteria)
     return jobs
