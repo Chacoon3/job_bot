@@ -9,6 +9,7 @@ from langchain.messages import AIMessage, AnyMessage, SystemMessage, ToolMessage
 from langchain_community.tools import BaseTool
 from langgraph.graph import END, START, StateGraph, add_messages
 from langgraph.graph.state import CompiledStateGraph
+from structlog import get_logger
 
 DEFAULT_MAX_TURNS = 30
 SIMPLE_REACT_AGENT_CACHE_SIZE = 32
@@ -193,6 +194,9 @@ def get_state_graph_react_agent(
                 tool = tool_registry.get(tool_call["name"])
                 if not tool:
                     raise RuntimeError(f"Tool '{tool_call['name']}' is not registered")
+                get_logger().debug(
+                    "tool invocation", name=tool_call["name"], args=tool_call["args"]
+                )
                 result = tool.invoke(tool_call["args"])
                 tool_messages.append(
                     ToolMessage(

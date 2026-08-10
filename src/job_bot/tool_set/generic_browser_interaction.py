@@ -41,7 +41,10 @@ class HtmlOption(BaseModel):
 
 
 class LocatorSuggestion(BaseModel):
-    """A locator suggestion, ordered from semantic to structural."""
+    """
+    A locator suggestion, ordered from semantic to structural.
+    When locating an element, always prefer to use all the information available.
+    """
 
     model_config = {"exclude": {"to_playwright_locator"}}
 
