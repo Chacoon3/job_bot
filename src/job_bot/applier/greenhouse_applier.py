@@ -12,7 +12,7 @@ from job_bot.agent.application_agent import (
     agent_infer_interactive_element_answer,
     agent_infer_post_application_status,
 )
-from job_bot.agent.applier import BaseApplier
+from job_bot.applier.applier import BaseApplier
 from job_bot.data.schemas import FormAnswer, FormField, JobFormFieldKey, UploadableFile, YesNoOption
 from job_bot.exceptions import IncompleteApplicationError
 from job_bot.llm import OpenAILLMProvider

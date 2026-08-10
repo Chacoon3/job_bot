@@ -1,4 +1,5 @@
 import re
+import time as std_time
 from datetime import UTC, date, datetime, time, timedelta
 from importlib import import_module
 from typing import Annotated, Any
@@ -6,18 +7,26 @@ from uuid import UUID
 
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from langchain.messages import HumanMessage
+from playwright.sync_api import PlaywrightContextManager
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from job_bot.agent.simple_react_agent import get_simple_react_agent
 from job_bot.api.dependencies import get_session, require_browser_automation
 from job_bot.data.schemas import ApplicationFileSet, JobEntrySchema
 from job_bot.db.greenhouse_models import GreenhouseBoard
 from job_bot.greenhouse.jobs import GreenhouseJobSyncService
 from job_bot.greenhouse.repository import list_boards
+from job_bot.llm import OpenAILLMProvider
+from job_bot.tool_set.generic_browser_interaction import (
+    build_generic_job_application_tools,
+)
 from job_bot.transaction.applications import run_application_once
 from job_bot.transaction.users import canonical_email, get_user_by_email, user_from_record
-from job_bot.utils.file_tools import extract_uploadable_file
+from job_bot.utils.browser_tools import BrowserSession
+from job_bot.utils.file_tools import extract_uploadable_file, load_prompt
 
 router = APIRouter(prefix="/api/job", tags=["job_bot"])
 
@@ -30,7 +39,7 @@ class ApplicationAttemptResponse(BaseModel):
     executed: bool
 
 
-def sync_playwright() -> Any:
+def sync_playwright() -> PlaywrightContextManager:
     """Load Playwright only for browser application requests."""
     return import_module("playwright.sync_api").sync_playwright()
 
@@ -251,3 +260,73 @@ def apply_job(
         job_url=run.attempt.job_url,
         executed=run.executed,
     )
+
+
+@router.get("/test")
+def test_endpoint(
+    session: Annotated[Session, Depends(get_session)],
+    email: Annotated[str | None, Form()] = None,
+    resume: Annotated[UploadFile | None, File()] = None,
+    cover_letter: Annotated[UploadFile | None, File()] = None,
+    job_url: Annotated[str | None, Form()] = None,
+    _browser_enabled: Annotated[None, Depends(require_browser_automation)] = None,
+) -> Any:
+    email = canonical_email(email or "")
+    if not email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Email is required",
+        )
+
+    resume_file = extract_uploadable_file(resume)
+    if not resume_file:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Resume is required",
+        )
+
+    cover_letter_file = extract_uploadable_file(cover_letter)
+
+    user = get_user_by_email(session, email)
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="User not found",
+        )
+    user_profile = user_from_record(user)
+
+    with sync_playwright() as playwright:
+        with BrowserSession(playwright, False) as browser_session:
+            try:
+                browser_session.page().goto(job_url, wait_until="networkidle", timeout=3_000)
+            except Exception:
+                pass
+
+            # res = inspect_page_elements(page, interactive_only=True)
+            # locator = page.get_by_label("Country*", exact=True)
+            # options = extract_dropdown_options(page, locator)
+
+            tools = build_generic_job_application_tools(
+                browser_session=browser_session,
+                file_set=ApplicationFileSet(resume=resume_file, cover_letter=cover_letter_file),
+            )
+            system_prompt = load_prompt("job_application_system_prompt.md")
+            agent = get_simple_react_agent(
+                OpenAILLMProvider().get_model(),
+                tools=tools,
+                system_prompt=system_prompt,
+            )
+
+            user_profile_json = user_profile.model_dump_json(indent=2)
+            user_profile_message = HumanMessage(
+                content=f"User profile:\n{user_profile_json}\n\nPlease use this information to fill out the job application."
+            )
+            resp = agent.invoke(
+                {"messages": [user_profile_message]},
+                config={
+                    "recursion_limit": 20,
+                },
+            )
+
+            std_time.sleep(30)  # Wait for a few seconds to observe the browser before closing
+            return resp

@@ -1,5 +1,6 @@
 import io
 from io import BytesIO
+from pathlib import Path
 from typing import BinaryIO, TypeAlias
 
 from pypdf import PdfReader
@@ -83,3 +84,10 @@ def is_same_file_content(
 
         if second_position is not None:
             second_stream.seek(second_position)
+
+
+PROMPT_ROOT = Path(__file__).parent.parent / "prompts"
+
+
+def load_prompt(name: str) -> str:
+    return (PROMPT_ROOT / name).read_text(encoding="utf-8")
