@@ -67,7 +67,7 @@ def test_get_company_jobs_fetches_named_boards_filters_and_sorts(monkeypatch) ->
 
         def pull_company_job_entries(self, token, **_kwargs):
             return [
-                _job(f"{token}-old", now - timedelta(days=31)),
+                _job(f"{token}-old", now - timedelta(days=32)),
                 _job(f"{token}-new", now - timedelta(days=2)),
             ]
 

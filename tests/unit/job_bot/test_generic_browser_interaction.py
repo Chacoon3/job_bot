@@ -1,100 +1,100 @@
-from job_bot.tool_set.generic_browser_interaction import inspect_html_elements
+from job_bot.tool_set.generic_browser_interaction import inspect_page_elements
 
 
-class FakeFrame:
+class FakeLocator:
     def __init__(self, elements: list[dict[str, object]]) -> None:
-        self.url = "https://example.test/application"
-        self.name = "application"
         self.elements = elements
-        self.evaluate_args: dict[str, object] | None = None
 
-    def evaluate(self, script: str, args: dict[str, object]) -> list[dict[str, object]]:
-        assert "querySelectorAll" in script
-        self.evaluate_args = args
+    def evaluate_all(self, script: str) -> list[dict[str, object]]:
+        assert "getAccessibleName" in script
         return self.elements
 
 
 class FakePage:
-    def __init__(self, frame: FakeFrame) -> None:
-        self.frames = [frame]
+    def __init__(self, elements: list[dict[str, object]]) -> None:
+        self.elements = elements
+        self.selector: str | None = None
+
+    def locator(self, selector: str) -> FakeLocator:
+        self.selector = selector
+        return FakeLocator(self.elements)
 
 
 def _raw_element(**overrides: object) -> dict[str, object]:
     element: dict[str, object] = {
-        "tag_name": "input",
-        "document_index": 3,
-        "dom_id": "question_123",
-        "input_name": None,
-        "test_id": None,
-        "css_selector": '[id="question_123"]',
         "role": "combobox",
-        "accessible_name": "Pronouns",
-        "labels": ["Pronouns *"],
-        "interaction_kind": "combobox",
+        "accessible_name": "Pronouns *",
+        "label": "Pronouns *",
+        "tag_name": "input",
+        "element_id": "question_123",
+        "name": None,
         "input_type": "text",
-        "required": True,
+        "attributes": {
+            "id": "question_123",
+            "role": "combobox",
+            "aria-labelledby": "question_123-label",
+        },
         "visible": True,
-        "disabled": False,
-        "labelled_by": ["question_123-label"],
-        "described_by": ["question_123-placeholder"],
+        "enabled": True,
+        "editable": True,
+        "value": "",
+        "required": True,
+        "readonly": False,
+        "form_id": "application-form",
     }
     element.update(overrides)
     return element
 
 
-def test_inspect_html_elements_builds_semantic_and_css_locators() -> None:
-    frame = FakeFrame([_raw_element()])
+def test_inspect_page_elements_returns_current_element_schema() -> None:
+    page = FakePage([_raw_element()])
 
-    elements = inspect_html_elements(
-        FakePage(frame),  # type: ignore[arg-type]
-        include_combobox_options=False,
-    )
+    elements = inspect_page_elements(page)  # type: ignore[arg-type]
 
+    assert page.selector == "*"
     assert len(elements) == 1
     pronouns = elements[0]
-    assert pronouns.accessible_name == "Pronouns"
+    assert pronouns.accessible_name == "Pronouns *"
+    assert pronouns.element_id == "question_123"
+    assert pronouns.label == "Pronouns *"
     assert pronouns.required is True
-    assert pronouns.frame_url == frame.url
-    assert pronouns.recommended_locator == (
-        "scope.get_by_role('combobox', name='Pronouns', exact=True)"
+    assert pronouns.attributes["aria-labelledby"] == "question_123-label"
+
+
+def test_interactive_mode_filters_non_actionable_elements() -> None:
+    page = FakePage(
+        [
+            _raw_element(),
+            _raw_element(role="list", accessible_name="Questions", tag_name="ul"),
+            _raw_element(accessible_name="Hidden field", visible=False),
+            _raw_element(accessible_name="Toggle flyout"),
+            _raw_element(accessible_name="Outside form", form_id=None),
+        ]
     )
-    assert pronouns.locator_candidates[-1].playwright == ("scope.locator('[id=\"question_123\"]')")
-    assert all(candidate.unique for candidate in pronouns.locator_candidates)
+
+    elements = inspect_page_elements(page)  # type: ignore[arg-type]
+
+    assert [element.accessible_name for element in elements] == ["Pronouns *"]
 
 
-def test_duplicate_semantic_names_fall_back_to_unique_id() -> None:
-    frame = FakeFrame(
+def test_non_interactive_mode_returns_every_inspected_dom_element() -> None:
+    page = FakePage(
         [
             _raw_element(),
             _raw_element(
-                document_index=4,
-                dom_id="question_456",
-                css_selector='[id="question_456"]',
-                labelled_by=["question_456-label"],
+                role="list",
+                accessible_name="Questions",
+                tag_name="ul",
+                visible=False,
+                form_id=None,
             ),
         ]
     )
 
-    elements = inspect_html_elements(
-        FakePage(frame),  # type: ignore[arg-type]
-        include_combobox_options=False,
-    )
-
-    assert elements[0].locator_candidates[0].strategy == "role"
-    assert elements[0].locator_candidates[0].unique is False
-    assert elements[0].recommended_locator == ("scope.locator('[id=\"question_123\"]')")
-
-
-def test_non_interactive_mode_requests_every_dom_element() -> None:
-    frame = FakeFrame([_raw_element()])
-
-    inspect_html_elements(
-        FakePage(frame),  # type: ignore[arg-type]
+    elements = inspect_page_elements(  # type: ignore[arg-type]
+        page,
         interactive_only=False,
-        include_hidden=True,
-        include_combobox_options=False,
     )
 
-    assert frame.evaluate_args is not None
-    assert frame.evaluate_args["selector"] == "*"
-    assert frame.evaluate_args["includeHidden"] is True
+    assert page.selector == "*"
+    assert [element.tag_name for element in elements] == ["input", "ul"]

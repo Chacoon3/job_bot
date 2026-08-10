@@ -205,11 +205,11 @@ def test_llm_dropdown_inference_returns_generated_output(monkeypatch) -> None:
         responses=SimpleNamespace(create=Mock(return_value=response)),
     )
     monkeypatch.setattr(
-        "job_bot.agent.filler_tools.get_openai_client",
+        "job_bot.tool_set.filler_tools.get_openai_client",
         Mock(return_value=client),
     )
     monkeypatch.setattr(
-        "job_bot.agent.filler_tools.extract_dropdown_options",
+        "job_bot.tool_set.filler_tools.extract_dropdown_options",
         Mock(return_value=DropdownSnapshot(kind="autocomplete", options=[])),
     )
 
@@ -225,11 +225,11 @@ def test_llm_dropdown_inference_converts_none_sentinel(monkeypatch) -> None:
         responses=SimpleNamespace(create=Mock(return_value=response)),
     )
     monkeypatch.setattr(
-        "job_bot.agent.filler_tools.get_openai_client",
+        "job_bot.tool_set.filler_tools.get_openai_client",
         Mock(return_value=client),
     )
     monkeypatch.setattr(
-        "job_bot.agent.filler_tools.extract_dropdown_options",
+        "job_bot.tool_set.filler_tools.extract_dropdown_options",
         Mock(return_value=DropdownSnapshot(kind="autocomplete", options=[])),
     )
 
@@ -268,7 +268,7 @@ def test_select_dropdown_option_queries_an_empty_autocomplete(monkeypatch) -> No
         to_have_attribute=Mock(),
     )
     monkeypatch.setattr(
-        "job_bot.agent.filler_tools.extract_dropdown_options",
+        "job_bot.tool_set.filler_tools.extract_dropdown_options",
         Mock(
             return_value=DropdownSnapshot(
                 kind="autocomplete",
@@ -278,7 +278,7 @@ def test_select_dropdown_option_queries_an_empty_autocomplete(monkeypatch) -> No
             )
         ),
     )
-    monkeypatch.setattr("job_bot.agent.filler_tools.expect", Mock(return_value=assertion))
+    monkeypatch.setattr("job_bot.tool_set.filler_tools.expect", Mock(return_value=assertion))
 
     (
         select_dropdown_option(

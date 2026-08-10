@@ -33,8 +33,12 @@ def _form_field() -> FormField:
     )
 
 
+def _page_inspection(url: str = "https://example.com/apply") -> PageInspection:
+    return PageInspection(url=url, form_fields=[_form_field()])
+
+
 def test_load_page_inspections_reads_versioned_database_records() -> None:
-    inspection = PageInspection(form_fields=[_form_field()])
+    inspection = _page_inspection()
     session = Mock()
     session.scalars.return_value = Mock()
     session.scalars.return_value.all.return_value = [
@@ -60,7 +64,7 @@ def test_save_page_inspections_invalidates_cached_query(monkeypatch) -> None:
         session,
         "https://example.com/apply?test=invalidate",
         "test-version",
-        [PageInspection(form_fields=[_form_field()])],
+        [_page_inspection()],
     )
 
     session.commit.assert_called_once_with()
@@ -69,11 +73,12 @@ def test_save_page_inspections_invalidates_cached_query(monkeypatch) -> None:
 
 def test_inspect_page_generates_and_saves_versioned_inspection(monkeypatch) -> None:
     field = _form_field()
+    url = "https://example.com/apply?test=extract"
     session = Mock()
     saved: dict[str, object] = {}
     client = Mock()
     client.responses.parse = Mock(
-        return_value=SimpleNamespace(output_parsed=PageInspection(form_fields=[field]))
+        return_value=SimpleNamespace(output_parsed=PageInspection(url=url, form_fields=[field]))
     )
     monkeypatch.setattr(
         "job_bot.agent.mixed_job_agent.get_openai_client",
@@ -95,11 +100,9 @@ def test_inspect_page_generates_and_saves_versioned_inspection(monkeypatch) -> N
             )
         ),
     )
-    url = "https://example.com/apply?test=extract"
-
     inspections = inspect_page(url, session)
 
-    assert inspections == [PageInspection(form_fields=[field])]
+    assert inspections == [PageInspection(url=url, form_fields=[field])]
     assert saved == {
         "session": session,
         "url": url,
@@ -117,7 +120,7 @@ def test_inspect_page_generates_and_saves_versioned_inspection(monkeypatch) -> N
 def test_inspect_page_returns_matching_database_inspections(monkeypatch) -> None:
     url = "https://example.com/apply?test=cached"
     session = Mock()
-    cached = [PageInspection(form_fields=[_form_field()])]
+    cached = [_page_inspection(url)]
     load = Mock(return_value=cached)
     save = Mock()
     client_factory = Mock()
@@ -154,13 +157,13 @@ def test_inspect_page_rejects_unparsed_response(monkeypatch) -> None:
         (inspect_page("https://example.com/apply?test=unparsed", session))
 
 
-def test_agent_flow_runs_greenhouse_filler(monkeypatch) -> None:
+def test_agent_flow_runs_greenhouse_applier(monkeypatch) -> None:
     filler = SimpleNamespace(apply=Mock())
     user = SimpleNamespace()
     file_set = SimpleNamespace()
     filler_factory = Mock(return_value=filler)
     sleep = Mock()
-    monkeypatch.setattr("job_bot.agent.mixed_job_agent.GreenHouseFiller", filler_factory)
+    monkeypatch.setattr("job_bot.agent.mixed_job_agent.GreenHouseApplier", filler_factory)
     monkeypatch.setattr("job_bot.agent.mixed_job_agent.time.sleep", sleep)
 
     playwright = SimpleNamespace()
