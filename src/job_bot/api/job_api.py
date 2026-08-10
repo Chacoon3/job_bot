@@ -142,7 +142,7 @@ def get_company_jobs(
                 session.execute(
                     select(GreenhouseBoard)
                     .where(GreenhouseBoard.active_job_count > 0)
-                    .order_by(func.random())
+                    .order_by(func.random())  # pylint:disable=E1102
                     .limit(3)
                 )
             )

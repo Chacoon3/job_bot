@@ -849,6 +849,7 @@ def build_generic_job_application_tools(
             "with their normalized metadata. This includes accessibility, "
             "DOM attributes, and runtime state. The output is a list of "
             "HtmlElement objects."
+            "The method always inspect the current page and receives no arguments."
         ),
     )
     def inspect_page() -> list[HtmlElement]:
@@ -863,9 +864,9 @@ def build_generic_job_application_tools(
         ),
     )
     def get_combobox_options(locator_suggestion: LocatorSuggestion) -> list[HtmlOption]:
+
         page = browser_session.page()
         locator = locator_suggestion.to_playwright_locator(page)
-
         return extract_dropdown_options(page, locator)
 
     @tool(
@@ -876,6 +877,7 @@ def build_generic_job_application_tools(
         ),
     )
     def fill_text_input(locator_suggestion: LocatorSuggestion, text: str) -> str:
+
         page = browser_session.page()
         locator = locator_suggestion.to_playwright_locator(page)
         locator.click()  # Focus the input
@@ -894,6 +896,7 @@ def build_generic_job_application_tools(
         ),
     )
     def fill_combobox(locator_suggestion: LocatorSuggestion, option_value: str) -> str:
+
         page = browser_session.page()
         locator = locator_suggestion.to_playwright_locator(page)
         locator.click()  # Open the combobox dropdown
