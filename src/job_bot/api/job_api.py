@@ -13,7 +13,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from job_bot.agent.simple_react_agent import get_simple_react_agent
+from job_bot.agent.simple_react_agent import get_state_graph_react_agent
 from job_bot.api.dependencies import get_session, require_browser_automation
 from job_bot.data.schemas import ApplicationFileSet, JobEntrySchema
 from job_bot.db.greenhouse_models import GreenhouseBoard
@@ -311,7 +311,7 @@ def test_endpoint(
                 file_set=ApplicationFileSet(resume=resume_file, cover_letter=cover_letter_file),
             )
             system_prompt = load_prompt("job_application_system_prompt.md")
-            agent = get_simple_react_agent(
+            agent = get_state_graph_react_agent(
                 OpenAILLMProvider().get_model(),
                 tools=tools,
                 system_prompt=system_prompt,
