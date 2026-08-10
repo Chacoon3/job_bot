@@ -35,6 +35,7 @@ dependencies = [
   "alembic==1.18.5",
   "structlog==26.1.0",
   "redis==8.0.1",
+  "cachetools==7.1.7",
   "opentelemetry-sdk==1.44.0",
   "opentelemetry-exporter-otlp-proto-http==1.44.0",
   "opentelemetry-instrumentation-fastapi==0.65b0",
