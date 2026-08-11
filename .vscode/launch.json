@@ -20,10 +20,14 @@
       "request": "launch",
       "module": "job_bot.greenhouse.cli",
       "args": [
-        "--limit", "10",
-        "--max-candidates", "1000",
-        "--crawl-count", "1",
-        "--max-pages-per-query", "10"
+        "--limit",
+        "10",
+        "--max-candidates",
+        "1000",
+        "--crawl-count",
+        "1",
+        "--max-pages-per-query",
+        "10"
       ],
       "cwd": "${workspaceFolder}",
       "env": {
@@ -33,6 +37,5 @@
       "console": "integratedTerminal",
       "justMyCode": true
     },
-
   ]
 }

@@ -142,6 +142,44 @@ def extract_dropdown_options(
     )
 
 
+def extract_combobox_options(
+    page: Page | Frame,
+    dropdown: Locator,
+    *,
+    timeout: float = 5_000,
+) -> DropdownSnapshot:
+    """Open an ARIA combobox and retrieve all options exposed by its listbox.
+
+    Unlike a one-time DOM query, this method traverses the listbox's scrollable
+    content and accumulates options as virtualized widgets render them. It also
+    supports React Select controls, such as Greenhouse's Country field, which
+    add ``aria-controls`` only after the combobox is opened.
+
+    Args:
+        page: The page or frame containing the combobox and its listbox portal.
+        dropdown: A locator resolving to exactly one ARIA ``combobox``.
+        timeout: Maximum milliseconds for each visibility, state, or DOM wait.
+
+    Returns:
+        A finite-combobox snapshot when options are available, or an incomplete
+        autocomplete snapshot when the control requires a search query.
+    """
+    count = dropdown.count()
+    if count != 1:
+        raise DropdownError(f"Expected exactly one combobox, found {count}")
+
+    dropdown.wait_for(state="visible", timeout=timeout)
+    if not dropdown.is_enabled():
+        raise DropdownError("Combobox is disabled")
+
+    tag = dropdown.evaluate("element => element.tagName.toLowerCase()")
+    role = dropdown.get_attribute("role")
+    if role != "combobox":
+        raise DropdownError(f"Expected combobox, found tag={tag!r}, role={role!r}")
+
+    return _extract_custom_options(page, dropdown, timeout=timeout)
+
+
 def _extract_native_options(
     dropdown: Locator,
 ) -> DropdownSnapshot:
@@ -184,7 +222,8 @@ def _extract_custom_options(
         dropdown: A locator for one enabled ARIA ``combobox``.
         timeout: Maximum milliseconds for each open and visibility wait.
     """
-    dropdown.click(timeout=timeout)
+    if dropdown.get_attribute("aria-expanded") != "true":
+        dropdown.click(timeout=timeout)
 
     expect(dropdown).to_have_attribute(
         "aria-expanded",
@@ -193,7 +232,7 @@ def _extract_custom_options(
     )
 
     # Greenhouse/React Select adds aria-controls only after opening.
-    listbox_id = dropdown.get_attribute("aria-controls")
+    listbox_id = dropdown.get_attribute("aria-controls") or dropdown.get_attribute("aria-owns")
 
     if not listbox_id:
         raise DropdownError("Opened combobox does not expose aria-controls")
@@ -206,7 +245,7 @@ def _extract_custom_options(
 
     expect(listbox).to_be_visible(timeout=timeout)
 
-    options = _read_custom_options(listbox)
+    options, complete = _read_all_custom_options(listbox, timeout=timeout)
 
     if not options:
         # For example, Location (City) needs a query before options exist.
@@ -220,10 +259,160 @@ def _extract_custom_options(
     return DropdownSnapshot(
         kind="finite_combobox",
         options=options,
-        # Verified for this Greenhouse React Select implementation.
-        # A generic virtualized dropdown should use None or False.
-        complete=True,
+        complete=complete,
         listbox_id=listbox_id,
+    )
+
+
+def _read_all_custom_options(
+    listbox: Locator,
+    *,
+    timeout: float,
+) -> tuple[list[DropdownOption], bool | None]:
+    """Read all listbox options, including options rendered while scrolling.
+
+    The browser-side loop starts at the top, records each option by a stable
+    identity, advances the scrollable listbox to the bottom, and restores its
+    original scroll position. This supports both fully rendered React Select
+    menus and common windowed/virtualized listboxes.
+    """
+    result = listbox.evaluate(
+        r"""
+        async (listbox, timeoutMs) => {
+            const clean = value => (value || "").replace(/\s+/g, " ").trim();
+            const sleep = milliseconds => new Promise(
+                resolve => setTimeout(resolve, milliseconds)
+            );
+            const nextPaint = () => new Promise(resolve =>
+                requestAnimationFrame(() => requestAnimationFrame(resolve))
+            );
+            const settle = () => Promise.race([nextPaint(), sleep(50)]);
+            const optionNodes = () => [...listbox.querySelectorAll('[role="option"]')];
+            const candidates = [listbox, ...listbox.querySelectorAll('*')];
+            const scroller = candidates.find(element => {
+                const style = getComputedStyle(element);
+                return element.scrollHeight > element.clientHeight + 1
+                    && /(auto|scroll)/.test(style.overflowY);
+            }) || listbox;
+
+            // Allow an asynchronously populated finite menu a short settling
+            // period without making query-driven autocompletes wait the entire
+            // Playwright timeout.
+            const populationDeadline = performance.now() + Math.min(timeoutMs, 500);
+            while (!optionNodes().length && performance.now() < populationDeadline) {
+                if (listbox.getAttribute('aria-busy') === 'false') break;
+                await sleep(25);
+            }
+
+            const originalScrollTop = scroller.scrollTop;
+            const seen = new Map();
+            let reachedEnd = true;
+
+            const recordOptions = () => {
+                for (const option of optionNodes()) {
+                    const ariaSelected = option.getAttribute('aria-selected');
+                    const label = clean(
+                        option.getAttribute('aria-label')
+                        || option.innerText
+                        || option.textContent
+                    );
+                    const value = option.getAttribute('data-value')
+                        || option.getAttribute('value')
+                        || null;
+                    const position = option.getAttribute('aria-posinset');
+                    const key = option.id
+                        || (position ? `position:${position}` : null)
+                        || (value ? `value:${value}` : null)
+                        || `label:${label}`;
+                    if (!seen.has(key)) {
+                        seen.set(key, {
+                            label,
+                            value,
+                            element_id: option.id || null,
+                            disabled:
+                                option.getAttribute('aria-disabled') === 'true'
+                                || option.hasAttribute('disabled'),
+                            selected:
+                                ariaSelected === 'true'
+                                    ? true
+                                    : ariaSelected === 'false'
+                                        ? false
+                                        : null,
+                            position: Number(option.getAttribute('aria-posinset')) || null,
+                        });
+                    }
+                }
+            };
+
+            try {
+                scroller.scrollTop = 0;
+                scroller.dispatchEvent(new Event('scroll', {bubbles: true}));
+                await settle();
+                recordOptions();
+
+                let unchangedRounds = 0;
+                for (let attempt = 0; attempt < 500; attempt += 1) {
+                    const maximum = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+                    if (scroller.scrollTop >= maximum - 1) break;
+
+                    const previousTop = scroller.scrollTop;
+                    const previousSize = seen.size;
+                    const step = Math.max(Math.floor(scroller.clientHeight * 0.8), 40);
+                    scroller.scrollTop = Math.min(maximum, previousTop + step);
+                    scroller.dispatchEvent(new Event('scroll', {bubbles: true}));
+                    await settle();
+                    recordOptions();
+
+                    if (scroller.scrollTop === previousTop && seen.size === previousSize) {
+                        unchangedRounds += 1;
+                        if (unchangedRounds >= 3) {
+                            reachedEnd = false;
+                            break;
+                        }
+                    } else {
+                        unchangedRounds = 0;
+                    }
+                }
+
+                const maximum = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+                reachedEnd = reachedEnd && scroller.scrollTop >= maximum - 1;
+                recordOptions();
+            } finally {
+                scroller.scrollTop = originalScrollTop;
+                scroller.dispatchEvent(new Event('scroll', {bubbles: true}));
+            }
+
+            const options = [...seen.values()];
+            options.sort((left, right) => {
+                if (left.position != null && right.position != null) {
+                    return left.position - right.position;
+                }
+                return 0;
+            });
+
+            const declaredSizes = optionNodes()
+                .map(option => option.getAttribute('aria-setsize'))
+                .filter(Boolean)
+                .map(Number)
+                .filter(Number.isFinite);
+            const declaredSize = declaredSizes.length ? Math.max(...declaredSizes) : null;
+
+            return {
+                options: options.map(({position, ...option}, index) => ({
+                    index,
+                    ...option,
+                })),
+                complete: reachedEnd && (declaredSize == null || options.length >= declaredSize),
+            };
+        }
+        """,
+        timeout,
+        timeout=timeout,
+    )
+
+    return (
+        [DropdownOption.model_validate(item) for item in result["options"]],
+        result["complete"],
     )
 
 

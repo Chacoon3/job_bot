@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from job_bot.agent.simple_react_agent import get_state_graph_react_agent
 from job_bot.api.dependencies import get_session, require_browser_automation
+from job_bot.applier.greenhouse_applier import GreenHouseApplier
 from job_bot.data.schemas import ApplicationFileSet, JobEntrySchema
 from job_bot.db.greenhouse_models import GreenhouseBoard
 from job_bot.greenhouse.jobs import GreenhouseJobSyncService
@@ -42,12 +43,6 @@ class ApplicationAttemptResponse(BaseModel):
 def sync_playwright() -> PlaywrightContextManager:
     """Load Playwright only for browser application requests."""
     return import_module("playwright.sync_api").sync_playwright()
-
-
-def GreenHouseFiller(*args: Any, **kwargs: Any) -> Any:  # pylint: disable=invalid-name
-    """Construct the Greenhouse filler without loading the agent graph at startup."""
-    filler_class = import_module("job_bot.applier.greenhouse_applier").GreenHouseFiller
-    return filler_class(*args, **kwargs)
 
 
 def _greenhouse_token_from_company_name(company_name: str) -> str:
@@ -228,7 +223,7 @@ def apply_job(
 
     def apply() -> None:
         with sync_playwright() as playwright:
-            filler = GreenHouseFiller(playwright, user, job_url, application_file_set)
+            filler = GreenHouseApplier(playwright, user, job_url, application_file_set)
             filler.apply()
 
     try:
@@ -302,9 +297,11 @@ def test_endpoint(
             except Exception:
                 pass
 
-            # res = inspect_page_elements(page, interactive_only=True)
-            # locator = page.get_by_label("Country*", exact=True)
-            # options = extract_dropdown_options(page, locator)
+            # res = inspect_page_elements(browser_session.page(), interactive_only=True)
+            # locator = browser_session.page().get_by_role("combobox", name="Country")
+            # resp = extract_combobox_options(browser_session.page(), locator)
+            # select_dropdown_option(browser_session.page(), locator, resp.options[0].label)
+            # v = read_combobox_value(locator)
 
             tools = build_generic_job_application_tools(
                 browser_session=browser_session,
@@ -327,6 +324,5 @@ def test_endpoint(
                     "recursion_limit": 20,
                 },
             )
-
             std_time.sleep(30)  # Wait for a few seconds to observe the browser before closing
-            return resp
+            return {"resp": resp}

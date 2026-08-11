@@ -30,7 +30,8 @@
     "editor.defaultFormatter": "ms-python.black-formatter", // Or your preferred formatter
     "editor.formatOnSave": true,
     "editor.codeActionsOnSave": {
-      "source.organizeImports": "explicit"
+      "source.organizeImports": "explicit",
+      "source.unusedImports": "never"
     }
   },
   "isort.args": [

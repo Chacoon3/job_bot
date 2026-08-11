@@ -7,9 +7,10 @@ from playwright.async_api import Page
 from playwright.sync_api import Locator
 from pydantic import BaseModel, Field
 
-from job_bot.data.schemas import ApplicationFileSet
+from job_bot.data.schemas import ApplicationFileSet, DropdownSnapshot
+from job_bot.tool_set.decorators import wrap_tool_error
 from job_bot.tool_set.file_upload import upload_greenhouse_resume
-from job_bot.tool_set.filler_tools import extract_dropdown_options
+from job_bot.tool_set.filler_tools import extract_dropdown_options, select_dropdown_option
 from job_bot.utils.browser_tools import BrowserSession
 
 InteractionKind = Literal[
@@ -53,14 +54,69 @@ class LocatorSuggestion(BaseModel):
     name: str | None = None
 
     def to_playwright_locator(self, page: Page) -> Locator:
-        locator = page.locator("*")
-        if self.role is not None:
-            locator = locator.get_by_role(self.role, name=self.name)
+        # role + accessible name is the strongest combination.
+        if self.role is not None and self.name is not None:
+            return page.get_by_role(self.role, name=self.name)
+
+        # A label directly identifies its associated form control.
         if self.label is not None:
-            locator = locator.get_by_label(self.label)
-        if self.name is not None:
-            locator = locator.get_by_role(self.role, name=self.name)
-        return locator
+            return page.get_by_label(self.label)
+
+        # Role without a name is still useful, though potentially non-unique.
+        if self.role is not None:
+            return page.get_by_role(self.role)
+
+        raise ValueError("LocatorSuggestion contains no usable locator information")
+
+
+def read_combobox_value(locator: Locator) -> str:
+    """Read the selected, user-visible value from a combobox.
+
+    Custom comboboxes such as React Select expose a text input whose value is
+    only the current search query and is cleared after selection. Their actual
+    selection is rendered in a sibling single- or multi-value element, so
+    ``Locator.input_value()`` alone does not represent the selected value.
+    """
+    value = locator.evaluate(
+        r"""
+        element => {
+            const clean = value => (value || '').replace(/\s+/g, ' ').trim();
+
+            if (element instanceof HTMLSelectElement) {
+                return [...element.selectedOptions]
+                    .map(option => clean(option.label || option.textContent || option.value))
+                    .filter(Boolean)
+                    .join(', ');
+            }
+
+            const control = element.closest('[class*="control"]')
+                || element.parentElement;
+            const selectedValues = control
+                ? [...control.querySelectorAll(
+                    '[class*="singleValue"], [class*="single-value"], '
+                    + '[class*="multiValue"], [class*="multi-value"]'
+                )]
+                    .map(node => clean(node.innerText || node.textContent))
+                    .filter(Boolean)
+                : [];
+
+            if (selectedValues.length) {
+                return selectedValues.join(', ');
+            }
+
+            const semanticValue = clean(
+                element.getAttribute('aria-valuetext')
+                || element.getAttribute('data-value')
+            );
+            if (semanticValue) return semanticValue;
+
+            return 'value' in element ? clean(element.value) : '';
+        }
+        """
+    )
+    if not value:
+        raise RuntimeError("Combobox selection is not exposed by the control")
+    return str(value)
 
 
 class HtmlElement(BaseModel):
@@ -852,9 +908,10 @@ def build_generic_job_application_tools(
             "with their normalized metadata. This includes accessibility, "
             "DOM attributes, and runtime state. The output is a list of "
             "HtmlElement objects."
-            "The method always inspect the current page and receives no arguments."
+            "The method always inspects the current page and receives no arguments."
         ),
     )
+    @wrap_tool_error
     def inspect_page() -> list[HtmlElement]:
         page = browser_session.page()
         return inspect_page_elements(page, interactive_only=True)
@@ -866,7 +923,8 @@ def build_generic_job_application_tools(
             "You can specify either the role or the label of the dropdown to locate it."
         ),
     )
-    def get_combobox_options(locator_suggestion: LocatorSuggestion) -> list[HtmlOption]:
+    @wrap_tool_error
+    def get_combobox_options(locator_suggestion: LocatorSuggestion) -> DropdownSnapshot:
 
         page = browser_session.page()
         locator = locator_suggestion.to_playwright_locator(page)
@@ -879,6 +937,7 @@ def build_generic_job_application_tools(
             "returns the current value of the input after filling."
         ),
     )
+    @wrap_tool_error
     def fill_text_input(locator_suggestion: LocatorSuggestion, text: str) -> str:
 
         page = browser_session.page()
@@ -898,29 +957,23 @@ def build_generic_job_application_tools(
             "returns the current value of the combobox after selection."
         ),
     )
+    @wrap_tool_error
     def fill_combobox(locator_suggestion: LocatorSuggestion, option_value: str) -> str:
 
         page = browser_session.page()
         locator = locator_suggestion.to_playwright_locator(page)
-        locator.click()  # Open the combobox dropdown
-        locator.clear()  # Clear any existing value
-        locator.fill(option_value)
-        locator.press("Enter")  # Confirm the selection
-        locator.press("Tab")  # Move focus away to trigger any change events
-
-        current_value = locator.input_value()
+        select_dropdown_option(page, locator, option_value)
+        current_value = read_combobox_value(locator)
         return current_value
 
     @tool(
         name_or_callable="upload_resume",
         description=("Upload the resume file to the appropriate file input field on the page."),
     )
+    @wrap_tool_error
     def upload_resume() -> str:
         page = browser_session.page()
         upload_greenhouse_resume(page, file_set.resume)
-        file_path = (
-            file_set.resume if isinstance(file_set.resume, str) else file_set.resume.filename
-        )
         return "Resume uploaded successfully."
 
     return [

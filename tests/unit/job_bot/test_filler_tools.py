@@ -1,4 +1,5 @@
 import re
+from inspect import signature
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -6,11 +7,109 @@ from job_bot.data.schemas import DropdownSnapshot
 from job_bot.tool_set.filler_tools import (
     _dropdown_option_cache_key,
     _infer_field_key,
+    extract_combobox_options,
+    extract_dropdown_options,
     fill_text_field,
     inspect_page,
     llm_infer_correct_dropdown_option,
     select_dropdown_option,
 )
+
+
+def _combobox(
+    *,
+    expanded: bool = False,
+    controls: str | None = "react-select-country-listbox",
+    owns: str | None = None,
+) -> Mock:
+    dropdown = Mock()
+    dropdown.count.return_value = 1
+    dropdown.is_enabled.return_value = True
+    dropdown.evaluate.return_value = "input"
+    attributes = {
+        "role": "combobox",
+        "aria-expanded": "true" if expanded else "false",
+        "aria-controls": controls,
+        "aria-owns": owns,
+    }
+    dropdown.get_attribute.side_effect = attributes.get
+    return dropdown
+
+
+def test_extract_combobox_options_has_dropdown_options_signature() -> None:
+    assert signature(extract_combobox_options) == signature(extract_dropdown_options)
+
+
+def test_extract_combobox_options_reads_all_country_options(monkeypatch) -> None:
+    dropdown = _combobox()
+    page = Mock()
+    listbox = Mock()
+    listbox.count.return_value = 1
+    raw_options = [
+        {
+            "index": index,
+            "label": label,
+            "value": None,
+            "element_id": f"react-select-country-option-{index}",
+            "disabled": False,
+            "selected": False,
+        }
+        for index, label in enumerate(
+            ["United States +1", "Afghanistan +93", "Åland Islands +358"]
+            + [f"Country {index}" for index in range(3, 244)]
+        )
+    ]
+    listbox.evaluate.return_value = {"options": raw_options, "complete": True}
+    page.locator.return_value = listbox
+    assertion = SimpleNamespace(to_have_attribute=Mock(), to_be_visible=Mock())
+    monkeypatch.setattr(
+        "job_bot.tool_set.filler_tools.expect",
+        Mock(return_value=assertion),
+    )
+
+    snapshot = extract_combobox_options(page, dropdown)
+
+    assert snapshot.kind == "finite_combobox"
+    assert snapshot.complete is True
+    assert snapshot.listbox_id == "react-select-country-listbox"
+    assert len(snapshot.options) == 244
+    assert [option.label for option in snapshot.options[:3]] == [
+        "United States +1",
+        "Afghanistan +93",
+        "Åland Islands +358",
+    ]
+    dropdown.click.assert_called_once_with(timeout=5_000)
+    page.locator.assert_called_once_with('[role="listbox"][id="react-select-country-listbox"]')
+    listbox.evaluate.assert_called_once()
+    assert listbox.evaluate.call_args.kwargs["timeout"] == 5_000
+
+
+def test_extract_combobox_options_supports_open_aria_owned_autocomplete(monkeypatch) -> None:
+    dropdown = _combobox(
+        expanded=True,
+        controls=None,
+        owns="city-results",
+    )
+    page = Mock()
+    listbox = Mock()
+    listbox.count.return_value = 1
+    listbox.evaluate.return_value = {"options": [], "complete": True}
+    page.locator.return_value = listbox
+    assertion = SimpleNamespace(to_have_attribute=Mock(), to_be_visible=Mock())
+    monkeypatch.setattr(
+        "job_bot.tool_set.filler_tools.expect",
+        Mock(return_value=assertion),
+    )
+
+    snapshot = extract_combobox_options(page, dropdown, timeout=750)
+
+    assert snapshot == DropdownSnapshot(
+        kind="autocomplete",
+        options=[],
+        complete=False,
+        listbox_id="city-results",
+    )
+    dropdown.click.assert_not_called()
 
 
 def test_fill_text_field_accepts_canonical_phone_match() -> None:

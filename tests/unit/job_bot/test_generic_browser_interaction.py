@@ -1,4 +1,12 @@
-from job_bot.tool_set.generic_browser_interaction import inspect_page_elements
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+from job_bot.data.schemas import ApplicationFileSet
+from job_bot.tool_set.generic_browser_interaction import (
+    build_generic_job_application_tools,
+    inspect_page_elements,
+    read_combobox_value,
+)
 
 
 class FakeLocator:
@@ -98,3 +106,48 @@ def test_non_interactive_mode_returns_every_inspected_dom_element() -> None:
 
     assert page.selector == "*"
     assert [element.tag_name for element in elements] == ["input", "ul"]
+
+
+def test_read_combobox_value_reads_rendered_selection_not_search_input() -> None:
+    locator = Mock()
+    locator.evaluate.return_value = "United States +1"
+    locator.input_value.return_value = ""
+
+    result = read_combobox_value(locator)
+
+    assert result == "United States +1"
+    locator.evaluate.assert_called_once()
+    locator.input_value.assert_not_called()
+
+
+def test_fill_combobox_returns_rendered_selected_value(monkeypatch) -> None:
+    locator = Mock()
+    page = Mock()
+    page.get_by_role.return_value = locator
+    browser_session = SimpleNamespace(page=Mock(return_value=page))
+    select_option = Mock()
+    read_value = Mock(return_value="Canada +1")
+    monkeypatch.setattr(
+        "job_bot.tool_set.generic_browser_interaction.select_dropdown_option",
+        select_option,
+    )
+    monkeypatch.setattr(
+        "job_bot.tool_set.generic_browser_interaction.read_combobox_value",
+        read_value,
+    )
+    tools = build_generic_job_application_tools(
+        browser_session,  # type: ignore[arg-type]
+        ApplicationFileSet(),
+    )
+    fill_combobox = next(tool for tool in tools if tool.name == "fill_combobox")
+
+    result = fill_combobox.invoke(
+        {
+            "locator_suggestion": {"role": "combobox", "name": "Country"},
+            "option_value": "Canada +1",
+        }
+    )
+
+    assert result == "Canada +1"
+    select_option.assert_called_once_with(page, locator, "Canada +1")
+    read_value.assert_called_once_with(locator)
