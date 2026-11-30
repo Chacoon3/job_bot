@@ -1,6 +1,8 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
+import pytest
+
 from job_bot.agent.application_agent import ApplicationReadyAnswer
 from job_bot.applier.greenhouse_applier import (
     GreenHouseApplier,
@@ -9,6 +11,8 @@ from job_bot.applier.greenhouse_applier import (
     _is_submission_response,
 )
 from job_bot.data.schemas import FormField, FormOption, InspectedFile, UploadableFile
+from job_bot.exceptions import IncompleteApplicationError
+from job_bot.greenhouse.browser import is_greenhouse_board_url
 
 
 def _field(**overrides: object) -> FormField:
@@ -32,6 +36,7 @@ def test_greenhouse_embed_candidates_resolves_coinbase_wrapper_url() -> None:
 
 def test_open_application_page_uses_working_direct_greenhouse_form(monkeypatch) -> None:
     page = Mock()
+    page.url = "https://job-boards.greenhouse.io/embed/job_app?token=7997420"
     page.goto.return_value = SimpleNamespace(status=200)
     browser_session = Mock()
     browser_session.page.return_value = page
@@ -60,6 +65,105 @@ def test_open_application_page_uses_working_direct_greenhouse_form(monkeypatch) 
         wait_until="domcontentloaded",
     )
     page.wait_for_timeout.assert_called_once_with(1500)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://example.com/job",
+        "http://job-boards.greenhouse.io/example/jobs/123",
+        "https://job-boards.greenhouse.io.example.com/example/jobs/123",
+        "https://job-boards.greenhouse.io:8443/example/jobs/123",
+    ],
+)
+def test_open_application_page_rejects_unapproved_origins(url) -> None:
+    page = Mock()
+    browser_session = Mock()
+    browser_session.page.return_value = page
+    filler = GreenHouseApplier(Mock(), Mock(), url)
+
+    with pytest.raises(IncompleteApplicationError, match="hosted Greenhouse form"):
+        filler.open_application_page(browser_session)
+
+    page.goto.assert_not_called()
+
+
+def test_open_application_page_rejects_redirect_to_unapproved_destination() -> None:
+    page = Mock(url="https://example.com/job")
+    page.goto.return_value.status = 200
+    browser_session = Mock()
+    browser_session.page.return_value = page
+    filler = GreenHouseApplier(Mock(), Mock(), "https://job-boards.greenhouse.io/example/jobs/123")
+
+    with pytest.raises(IncompleteApplicationError, match="hosted Greenhouse form"):
+        filler.open_application_page(browser_session)
+
+
+def test_hosted_application_blocks_unapproved_frame_before_filling(monkeypatch) -> None:
+    page = Mock(url="https://job-boards.greenhouse.io/example/jobs/123")
+    frame = SimpleNamespace(url="https://example.com/frame", name="form")
+    page.frames = [frame]
+    filler = GreenHouseApplier(Mock(), Mock(), page.url)
+    filler.browser_session = Mock()
+    filler.browser_session.page.return_value = page
+    locate = Mock()
+    monkeypatch.setattr("job_bot.applier.greenhouse_applier.locate_by_accessible_name", locate)
+
+    with pytest.raises(IncompleteApplicationError, match="hosted Greenhouse form"):
+        filler.fill(_field(frame_url=frame.url, frame_name=frame.name), "Ada")
+
+    locate.assert_not_called()
+
+
+def test_select_radio_checks_only_the_matching_option(monkeypatch) -> None:
+    page = Mock(url="https://job-boards.greenhouse.io/example/jobs/123")
+    filler = GreenHouseApplier(Mock(), Mock(), page.url)
+    filler.browser_session = Mock()
+    filler.browser_session.page.return_value = page
+    locate = Mock()
+    checked_assertion = Mock()
+    monkeypatch.setattr("job_bot.applier.greenhouse_applier.locate_by_accessible_name", locate)
+    monkeypatch.setattr(
+        "job_bot.applier.greenhouse_applier.expect", Mock(return_value=checked_assertion)
+    )
+    yes = _field(
+        field_key="authorized_to_work",
+        interaction_strategy="select_radio",
+        accessible_name="Yes",
+        input_name="authorization",
+        required=True,
+    )
+    no = yes.model_copy(update={"accessible_name": "No"})
+
+    filler.select_radio(no, "yes")
+    filler.select_radio(yes, "yes")
+
+    locate.assert_called_once_with(page, "Yes", "radio")
+    locate.return_value.check.assert_called_once_with()
+    checked_assertion.to_be_checked.assert_called_once_with()
+
+
+def test_verify_radio_answers_checks_a_required_group_once() -> None:
+    user = SimpleNamespace(authorized_to_work="yes")
+    filler = GreenHouseApplier(Mock(), user, "https://job-boards.greenhouse.io/example/jobs/123")
+    yes = _field(
+        field_key="authorized_to_work",
+        interaction_strategy="select_radio",
+        accessible_name="Yes",
+        input_name="authorization",
+        required=True,
+        checked=True,
+    )
+    no = yes.model_copy(update={"accessible_name": "No", "checked": False})
+
+    assert not filler._incorrect_radio_groups([yes, no])
+    yes.checked, no.checked = False, True
+    assert list(filler._incorrect_radio_groups([yes, no]).values()) == ["authorization"]
+
+
+def test_greenhouse_url_check_rejects_credentials_and_accepts_legacy_host() -> None:
+    assert is_greenhouse_board_url("https://boards.greenhouse.io/example/jobs/123")
+    assert not is_greenhouse_board_url("https://user@boards.greenhouse.io/example/jobs/123")
 
 
 def test_has_correct_value_requires_the_rendered_value_to_match() -> None:
@@ -225,6 +329,7 @@ def test_submission_response_rejects_non_post_or_background_resources() -> None:
 
 def test_ensure_on_application_page_supports_link_or_button(monkeypatch) -> None:
     page = Mock()
+    page.url = "https://job-boards.greenhouse.io/example/jobs/123"
     browser_session = Mock()
     browser_session.page.return_value = page
     link_locator = MagicMock()
@@ -258,7 +363,7 @@ def test_ensure_on_application_page_supports_link_or_button(monkeypatch) -> None
     )
     monkeypatch.setattr("job_bot.applier.greenhouse_applier.time.sleep", Mock())
 
-    filler = GreenHouseApplier(Mock(), Mock(), "https://example.com/job")
+    filler = GreenHouseApplier(Mock(), Mock(), page.url)
     filler.ensure_on_application_page(browser_session)
 
     assert locate.call_args_list == [

@@ -18,6 +18,8 @@ from job_bot.api.dependencies import get_session, require_browser_automation
 from job_bot.applier.greenhouse_applier import GreenHouseApplier
 from job_bot.data.schemas import ApplicationFileSet, JobEntrySchema
 from job_bot.db.greenhouse_models import GreenhouseBoard
+from job_bot.exceptions import IncompleteApplicationError
+from job_bot.greenhouse.browser import ApplicationDestinationError
 from job_bot.greenhouse.jobs import GreenhouseJobSyncService
 from job_bot.greenhouse.repository import list_boards
 from job_bot.llm import OpenAILLMProvider
@@ -145,7 +147,7 @@ def get_company_jobs(
             .all()
         )
 
-    effective_posted_after = posted_after or (date.today() - timedelta(days=30))
+    effective_posted_after = posted_after or (datetime.now(UTC).date() - timedelta(days=30))
     posted_after_at = datetime.combine(effective_posted_after, time.min, tzinfo=UTC)
     service = GreenhouseJobSyncService(session)
     scored_jobs: list[tuple[float, JobEntrySchema]] = []
@@ -233,7 +235,7 @@ def apply_job(
             job_url=job_url,
             operation=apply,
         )
-    except ValueError as exc:
+    except (ApplicationDestinationError, ValueError) as exc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=str(exc),
@@ -282,6 +284,12 @@ def test_endpoint(
 
     cover_letter_file = extract_uploadable_file(cover_letter)
 
+    if not job_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Job URL is required",
+        )
+
     user = get_user_by_email(session, email)
     if user is None:
         raise HTTPException(
@@ -292,20 +300,18 @@ def test_endpoint(
 
     with sync_playwright() as playwright:
         with BrowserSession(playwright, False) as browser_session:
+            file_set = ApplicationFileSet(resume=resume_file, cover_letter=cover_letter_file)
+            applier = GreenHouseApplier(playwright, user_profile, job_url, file_set)
             try:
-                browser_session.page().goto(job_url, wait_until="networkidle", timeout=3_000)
-            except Exception:
-                pass
-
-            # res = inspect_page_elements(browser_session.page(), interactive_only=True)
-            # locator = browser_session.page().get_by_role("combobox", name="Country")
-            # resp = extract_combobox_options(browser_session.page(), locator)
-            # select_dropdown_option(browser_session.page(), locator, resp.options[0].label)
-            # v = read_combobox_value(locator)
+                applier.open_application_page(browser_session)
+            except IncompleteApplicationError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+                ) from exc
 
             tools = build_generic_job_application_tools(
                 browser_session=browser_session,
-                file_set=ApplicationFileSet(resume=resume_file, cover_letter=cover_letter_file),
+                file_set=file_set,
             )
             system_prompt = load_prompt("job_application_system_prompt.md")
             agent = get_state_graph_react_agent(
@@ -316,7 +322,10 @@ def test_endpoint(
 
             user_profile_json = user_profile.model_dump_json(indent=2)
             user_profile_message = HumanMessage(
-                content=f"User profile:\n{user_profile_json}\n\nPlease use this information to fill out the job application."
+                content=(
+                    f"User profile:\n{user_profile_json}\n\n"
+                    "Please use this information to fill out the job application."
+                )
             )
             resp = agent.invoke(
                 {"messages": [user_profile_message]},

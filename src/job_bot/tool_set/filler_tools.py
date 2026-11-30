@@ -735,7 +735,9 @@ def field_scope(page: Page, field: FormField) -> Page | Frame:
     return exact[0] if exact else page
 
 
-def inspect_page(page: Page) -> PageInspection:
+def inspect_page(
+    page: Page, *, allow_document: Callable[[str], bool] | None = None
+) -> PageInspection:
     """Inspect interactive controls in the active Playwright page.
 
     The browser computes DOM- and accessibility-derived facts in every attached
@@ -836,7 +838,8 @@ def inspect_page(page: Page) -> PageInspection:
             const selectedComboboxValue = isCombobox
               ? element.closest('[class*="control"]')?.querySelector('[class*="singleValue"]')
               : null;
-            const value = type === 'checkbox' || type === 'radio'
+            const value = type === 'radio' ? element.getAttribute('value')
+              : type === 'checkbox'
               ? Boolean(element.checked)
               : isCombobox && selectedComboboxValue
                 ? clean(selectedComboboxValue.innerText || selectedComboboxValue.textContent)
@@ -914,6 +917,8 @@ def inspect_page(page: Page) -> PageInspection:
 
     fields_by_document: list[list[dict[str, Any]]] = []
     for target in targets:
+        if allow_document is not None and not allow_document(target.url):
+            continue
         try:
             raw_fields = target.evaluate(inspection_script)
         except Exception as exc:  # A detached or sandboxed frame must not abort inspection.
@@ -923,6 +928,8 @@ def inspect_page(page: Page) -> PageInspection:
                 error=str(exc)[:200],
             )
             continue
+        if allow_document is not None:
+            raw_fields = [field for field in raw_fields if allow_document(field["frame_url"])]
         for raw_field in raw_fields:
             raw_field["field_key"] = _infer_field_key(raw_field)
         fields_by_document.append(raw_fields)

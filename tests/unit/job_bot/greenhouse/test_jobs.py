@@ -46,7 +46,7 @@ def test_sync_fetches_and_upserts_greenhouse_jobs() -> None:
                         "absolute_url": "https://job-boards.greenhouse.io/example/jobs/123",
                         "location": {"name": "Remote"},
                         "content": "<p>Build reliable systems.</p>",
-                        "updated_at": datetime.now(UTC).isoformat(),
+                        "first_published": datetime.now(UTC).isoformat(),
                     }
                 ]
             },
@@ -107,21 +107,23 @@ def test_sync_filters_old_undated_and_keyword_mismatched_jobs() -> None:
                         "title": "Senior Python Engineer",
                         "absolute_url": "https://example.com/jobs/recent",
                         "content": "<p>Build APIs. No staffing agencies.</p>",
-                        "updated_at": (now - timedelta(days=5)).isoformat(),
+                        "first_published": (now - timedelta(days=5)).isoformat(),
                     },
                     {
                         "title": "Senior Python Engineer",
                         "absolute_url": "https://example.com/jobs/old",
-                        "updated_at": (now - timedelta(days=31)).isoformat(),
+                        "first_published": (now - timedelta(days=31)).isoformat(),
+                        "updated_at": now.isoformat(),
                     },
                     {
                         "title": "Senior Python Engineer",
                         "absolute_url": "https://example.com/jobs/undated",
+                        "updated_at": now.isoformat(),
                     },
                     {
                         "title": "Java Engineer",
                         "absolute_url": "https://example.com/jobs/java",
-                        "updated_at": now.isoformat(),
+                        "first_published": now.isoformat(),
                     },
                 ]
             },

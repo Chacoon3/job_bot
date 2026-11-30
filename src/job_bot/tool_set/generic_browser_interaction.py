@@ -7,6 +7,7 @@ from playwright.sync_api import Locator, Page
 from pydantic import BaseModel, Field
 
 from job_bot.data.schemas import ApplicationFileSet, DropdownSnapshot
+from job_bot.greenhouse.browser import require_greenhouse_document
 from job_bot.tool_set.decorators import wrap_tool_error
 from job_bot.tool_set.file_upload import upload_greenhouse_resume
 from job_bot.tool_set.filler_tools import extract_dropdown_options, select_dropdown_option
@@ -892,6 +893,10 @@ def inspect_page_elements(page: Page, interactive_only: bool = True) -> list[Htm
 def build_generic_job_application_tools(
     browser_session: BrowserSession, file_set: ApplicationFileSet
 ) -> list[BaseTool]:
+    def current_page() -> Page:
+        page = browser_session.page()
+        require_greenhouse_document(page)
+        return page
 
     @tool(
         name_or_callable="inspect_page",
@@ -905,7 +910,7 @@ def build_generic_job_application_tools(
     )
     @wrap_tool_error
     def inspect_page() -> list[HtmlElement]:
-        page = browser_session.page()
+        page = current_page()
         return inspect_page_elements(page, interactive_only=True)
 
     @tool(
@@ -922,7 +927,7 @@ def build_generic_job_application_tools(
         name: str | None = None,
     ) -> DropdownSnapshot:
 
-        page = browser_session.page()
+        page = current_page()
         locator = to_playwright_locator(page, role=role, label=label, name=name)
         return extract_dropdown_options(page, locator)
 
@@ -941,7 +946,7 @@ def build_generic_job_application_tools(
         name: str | None = None,
     ) -> str:
 
-        page = browser_session.page()
+        page = current_page()
         locator = to_playwright_locator(page, role=role, label=label, name=name)
         locator.click()  # Focus the input
         locator.clear()  # Clear any existing text
@@ -966,7 +971,7 @@ def build_generic_job_application_tools(
         name: str | None = None,
     ) -> str:
 
-        page = browser_session.page()
+        page = current_page()
         locator = to_playwright_locator(page, role=role, label=label, name=name)
         select_dropdown_option(page, locator, option_value)
         current_value = read_combobox_value(locator)
@@ -978,7 +983,7 @@ def build_generic_job_application_tools(
     )
     @wrap_tool_error
     def upload_resume() -> str:
-        page = browser_session.page()
+        page = current_page()
         upload_greenhouse_resume(page, file_set.resume)
         return "Resume uploaded successfully."
 

@@ -3,7 +3,7 @@ import time
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse
 
-from playwright.sync_api import Response, expect
+from playwright.sync_api import Frame, Page, Response, expect
 from structlog import get_logger
 from structlog.contextvars import bind_contextvars, unbind_contextvars
 
@@ -15,6 +15,13 @@ from job_bot.agent.application_agent import (
 from job_bot.applier.applier import BaseApplier
 from job_bot.data.schemas import FormAnswer, FormField, JobFormFieldKey, UploadableFile, YesNoOption
 from job_bot.exceptions import IncompleteApplicationError
+from job_bot.greenhouse.browser import (
+    GREENHOUSE_SUBMISSION_HOSTS,
+    ApplicationDestinationError,
+    is_greenhouse_board_url,
+    require_greenhouse_document,
+    restrict_greenhouse_navigation,
+)
 from job_bot.llm import OpenAILLMProvider
 from job_bot.tool_set.dropdown_regulator import get_dropdown_regulator_by_field_key
 from job_bot.tool_set.file_upload import upload_greenhouse_cover_letter, upload_greenhouse_resume
@@ -28,6 +35,8 @@ from job_bot.tool_set.filler_tools import (
 )
 from job_bot.utils.browser_tools import BrowserSession
 from job_bot.utils.file_tools import is_same_file_content
+
+RadioGroupKey = tuple[str | None, ...]
 
 
 def _canonicalize_phone_number(value: object) -> str:
@@ -106,6 +115,30 @@ def _inspection_has_application_form(inspection: Any) -> bool:
     return "submit_button" in keys and len(keys & {"first_name", "last_name", "email"}) >= 2
 
 
+def _radio_option_matches(field: FormField, expected_value: object) -> bool:
+    label = field.accessible_name or field.current_value
+    if expected_value is None or not isinstance(label, str):
+        return False
+    expected = str(expected_value)
+    regulator = get_dropdown_regulator_by_field_key(field.field_key)
+    if regulator:
+        return regulator(label) == regulator(expected)
+    return label.strip().casefold() == expected.strip().casefold()
+
+
+def _radio_group(field: FormField) -> RadioGroupKey:
+    return (
+        field.frame_url,
+        field.frame_name,
+        field.form_id,
+        field.input_name
+        or field.group_key
+        or field.group_label
+        or field.element_id
+        or field.accessible_name,
+    )
+
+
 def _has_correct_value(field: FormField, expected_value: object) -> bool:
     """Return whether an application field contains its expected answer."""
     if field.field_key == "application-irrelevant":
@@ -129,19 +162,13 @@ def _has_correct_value(field: FormField, expected_value: object) -> bool:
     if expected_value is None:
         return False
 
-    if field.interaction_strategy in {"select_radio", "toggle_checkbox"}:
+    if field.interaction_strategy == "select_radio":
+        return field.checked is True and _radio_option_matches(field, expected_value)
+
+    if field.interaction_strategy == "toggle_checkbox":
         if isinstance(expected_value, bool):
             return field.checked is expected_value
-
-        # A radio control represents one option, so it is correct only when the
-        # checked option is the requested one.
-        if not field.checked:
-            return False
-        regulator = get_dropdown_regulator_by_field_key(field.field_key)
-        actual_value = field.accessible_name or field.current_value
-        if regulator and isinstance(actual_value, str):
-            return regulator(actual_value) == regulator(str(expected_value))
-        return str(actual_value).strip().casefold() == str(expected_value).strip().casefold()
+        return field.checked is True and _radio_option_matches(field, expected_value)
 
     if field.interaction_strategy in {"select_native", "select_combobox"}:
         actual_values: list[object] = [field.current_value]
@@ -193,15 +220,24 @@ def _has_correct_value(field: FormField, expected_value: object) -> bool:
 class GreenHouseApplier(BaseApplier):
 
     def open_application_page(self, browser_session: BrowserSession) -> None:
-        """Open a direct Greenhouse form when the employer wrapper is unavailable."""
+        """Open a hosted form, resolving employer wrappers without visiting them."""
         page = browser_session.page()
-        for candidate in _greenhouse_embed_candidates(self.job_url):
+        restrict_greenhouse_navigation(page)
+        job_url = self.job_url.strip().rstrip(",")
+        try:
+            candidates = _greenhouse_embed_candidates(job_url)
+        except ValueError as exc:
+            raise ApplicationDestinationError("Invalid job URL.") from exc
+        for candidate in candidates:
             try:
                 response = page.goto(candidate, wait_until="domcontentloaded")
                 if response is not None and response.status >= 400:
                     continue
                 page.wait_for_timeout(1500)
-                if _inspection_has_application_form(inspect_page(page)):
+                require_greenhouse_document(page)
+                if _inspection_has_application_form(
+                    inspect_page(page, allow_document=is_greenhouse_board_url)
+                ):
                     get_logger().info(
                         "Opened direct Greenhouse application",
                         application_url=candidate,
@@ -214,13 +250,26 @@ class GreenHouseApplier(BaseApplier):
                     error=str(exc)[:200],
                 )
 
-        response = page.goto(self.job_url.rstrip(","), wait_until="domcontentloaded")
+        if not is_greenhouse_board_url(job_url):
+            raise ApplicationDestinationError(
+                "Could not resolve the job to a hosted Greenhouse form."
+            )
+        response = page.goto(job_url, wait_until="domcontentloaded")
+        require_greenhouse_document(page)
         if response is not None and response.status >= 400:
             raise IncompleteApplicationError(
                 f"Job page returned HTTP {response.status}; no direct Greenhouse form was found."
             )
 
-    def get_answer(self, field_key: JobFormFieldKey) -> Any:
+    def _field_scope(self, page: Page, field: FormField) -> Page | Frame:
+        require_greenhouse_document(page)
+        scope = field_scope(page, field)
+        require_greenhouse_document(scope)
+        if field.frame_url and scope.url != field.frame_url:
+            raise IncompleteApplicationError("The inspected Greenhouse form is no longer open.")
+        return scope
+
+    def get_answer(self, field_key: JobFormFieldKey | None) -> Any:
         """Get the answer for a given field key."""
         if field_key in {"attach_resume_button", "attach_cover_letter_button"}:
             if self.file_set is None:
@@ -228,11 +277,11 @@ class GreenHouseApplier(BaseApplier):
             if field_key == "attach_resume_button":
                 return self.file_set.resume
             return self.file_set.cover_letter
-        return getattr(self.user, field_key, None)
+        return getattr(self.user, field_key, None) if field_key is not None else None
 
     def fill(self, field: FormField, value: str) -> None:
         page = self.browser_session.page()
-        scope = field_scope(page, field)
+        scope = self._field_scope(page, field)
         locator = locate_by_accessible_name(
             scope,
             field.accessible_name,
@@ -246,7 +295,7 @@ class GreenHouseApplier(BaseApplier):
 
     def select_native(self, field: FormField, value: str) -> None:
         page = self.browser_session.page()
-        scope = field_scope(page, field)
+        scope = self._field_scope(page, field)
         dropdown_locator = locate_by_accessible_name(
             scope,
             field.accessible_name,
@@ -264,7 +313,7 @@ class GreenHouseApplier(BaseApplier):
 
     def select_combobox(self, field: FormField, value: str) -> None:
         page = self.browser_session.page()
-        scope = field_scope(page, field)
+        scope = self._field_scope(page, field)
         dropdown_locator = locate_by_accessible_name(
             scope,
             field.accessible_name,
@@ -291,13 +340,17 @@ class GreenHouseApplier(BaseApplier):
         )
 
     def select_radio(self, field: FormField, value: str) -> None:
+        if not _radio_option_matches(field, value):
+            return
         page = self.browser_session.page()
-        scope = field_scope(page, field)
-        radio_locator = locate_by_accessible_name(
-            scope,
-            field.accessible_name,
-            field.role,
-        )
+        scope = self._field_scope(page, field)
+        if field.element_id:
+            escaped_id = re.sub(
+                r"[^a-zA-Z0-9_-]", lambda match: f"\\{ord(match[0]):x} ", field.element_id
+            )
+            radio_locator = scope.locator(f'input[type="radio"][id="{escaped_id}"]')
+        else:
+            radio_locator = locate_by_accessible_name(scope, field.accessible_name, "radio")
 
         get_logger().info(
             "Filling radio field",
@@ -306,12 +359,13 @@ class GreenHouseApplier(BaseApplier):
         )
 
         radio_locator.check()
+        expect(radio_locator).to_be_checked()
 
     def toggle_checkbox(self, field: FormField, value: bool) -> None: ...
 
     def upload_file(self, field: FormField, value: str) -> None:
         page = self.browser_session.page()
-        scope = field_scope(page, field)
+        scope = self._field_scope(page, field)
         if field.field_key == "attach_resume_button":
             if self.file_set.resume is None:
                 get_logger().warning("No resume file provided for upload.")
@@ -336,7 +390,7 @@ class GreenHouseApplier(BaseApplier):
 
     def click(self, field: FormField) -> None:
         page = self.browser_session.page()
-        scope = field_scope(page, field)
+        scope = self._field_scope(page, field)
         button_locator = locate_by_accessible_name(
             scope,
             field.accessible_name,
@@ -356,8 +410,40 @@ class GreenHouseApplier(BaseApplier):
     def pick_date(self, field: FormField, value: str) -> None:
         pass
 
+    def _incorrect_radio_groups(
+        self,
+        fields: list[FormField],
+        inferred: dict[RadioGroupKey, str] | None = None,
+    ) -> dict[RadioGroupKey, str]:
+        groups: dict[RadioGroupKey, list[FormField]] = {}
+        for field in fields:
+            if field.interaction_strategy == "select_radio":
+                groups.setdefault(_radio_group(field), []).append(field)
+
+        incorrect = {}
+        for key, options in groups.items():
+            answer = next(
+                (
+                    value
+                    for option in options
+                    if (value := self.get_answer(option.field_key)) is not None
+                ),
+                (inferred or {}).get(key),
+            )
+            checked = [option for option in options if option.checked]
+            needs_answer = any(option.required for option in options) or (
+                checked and answer is not None
+            )
+            if needs_answer and (
+                len(checked) != 1 or not _radio_option_matches(checked[0], answer)
+            ):
+                incorrect[key] = options[0].group_label or options[0].input_name or "radio group"
+        return incorrect
+
     def playwright_apply(self, browser_session: BrowserSession) -> None:
-        page_inspection = inspect_page(browser_session.page())
+        page_inspection = inspect_page(
+            browser_session.page(), allow_document=is_greenhouse_board_url
+        )
 
         for field in page_inspection.form_fields:
             try:
@@ -377,6 +463,10 @@ class GreenHouseApplier(BaseApplier):
                 # check if already filled with correct answer
                 if _has_correct_value(field, answer):
                     continue
+                if field.interaction_strategy == "select_radio" and not _radio_option_matches(
+                    field, answer
+                ):
+                    continue
 
                 filler = getattr(self, field.interaction_strategy, None)
                 if filler is None:
@@ -384,6 +474,8 @@ class GreenHouseApplier(BaseApplier):
 
                 filler(field, answer)
                 get_logger().info("Field filled successfully", field_value=str(answer)[:5])
+            except ApplicationDestinationError:
+                raise
             except Exception as e:
                 get_logger().error("Error filling field", error=str(e)[:100])
             finally:
@@ -395,7 +487,10 @@ class GreenHouseApplier(BaseApplier):
                     "field_required",
                 )
 
-        completed_inspection = inspect_page(browser_session.page())
+        completed_inspection = inspect_page(
+            browser_session.page(), allow_document=is_greenhouse_board_url
+        )
+        incorrect_radio_groups = self._incorrect_radio_groups(completed_inspection.form_fields)
         field_correctness = {
             field.accessible_name: (
                 _has_correct_value(field, self.get_answer(field.field_key)),
@@ -403,9 +498,11 @@ class GreenHouseApplier(BaseApplier):
                 field.current_value,
             )
             for field in completed_inspection.form_fields
-            if field.required is True
+            if field.required and field.interaction_strategy != "select_radio"
         }
-        all_fields_filled = all(correctness for correctness, _, _ in field_correctness.values())
+        all_fields_filled = not incorrect_radio_groups and all(
+            correctness for correctness, _, _ in field_correctness.values()
+        )
 
         get_logger().debug(
             "application state",
@@ -418,19 +515,30 @@ class GreenHouseApplier(BaseApplier):
                 for accessible_name, (correctness, _, _) in field_correctness.items()
                 if not correctness
             ]
+            not_filled_fields.extend(incorrect_radio_groups.values())
             raise IncompleteApplicationError(f"Fields not filled: {not_filled_fields}")
 
-    def llm_assist_incomplete_application(self, browser_session: BrowserSession) -> None:
+    def llm_assist_incomplete_application(
+        self, browser_session: BrowserSession
+    ) -> dict[RadioGroupKey, str]:
         get_logger().info("Attempting to resolve incomplete application using LLM (assisted).")
         tools = build_greenhouse_tools(browser_session, "read")
-        page_inspection = inspect_page(browser_session.page())
+        page_inspection = inspect_page(
+            browser_session.page(), allow_document=is_greenhouse_board_url
+        )
+        incorrect_radio_groups = self._incorrect_radio_groups(page_inspection.form_fields)
         fields_to_fill = [
             field
             for field in page_inspection.form_fields
-            if not _has_correct_value(field, self.get_answer(field.field_key))
-            and field.required is True
-            and field.accessible_name is not None
+            if field.accessible_name is not None
+            and (
+                _radio_group(field) in incorrect_radio_groups
+                if field.interaction_strategy == "select_radio"
+                else field.required
+                and not _has_correct_value(field, self.get_answer(field.field_key))
+            )
         ]
+        inferred_radio_answers: dict[RadioGroupKey, str] = {}
 
         inferred_answers: list[FormAnswer] = agent_infer_interactive_element_answer(
             OpenAILLMProvider().get_model(), tools, fields_to_fill, self.user
@@ -457,6 +565,16 @@ class GreenHouseApplier(BaseApplier):
                 if answer is None:
                     get_logger().warning("Inferred answer is empty; skipping field.")
                     continue
+                if field.interaction_strategy == "select_radio":
+                    key = _radio_group(field)
+                    answer = self.get_answer(field.field_key) or inferred_radio_answers.get(
+                        key, answer
+                    )
+                    if not _radio_option_matches(field, answer):
+                        continue
+                    self.select_radio(field, answer)
+                    inferred_radio_answers[key] = str(answer)
+                    continue
 
                 filler = getattr(self, field.interaction_strategy, None)
                 if filler is None:
@@ -464,6 +582,8 @@ class GreenHouseApplier(BaseApplier):
 
                 filler(field, answer)
                 get_logger().info("Field filled successfully", field_value=str(answer)[:5])
+            except ApplicationDestinationError:
+                raise
             except Exception as e:
                 get_logger().error("Error filling field", error=str(e)[:100])
             finally:
@@ -474,16 +594,25 @@ class GreenHouseApplier(BaseApplier):
                     "input_type",
                     "field_required",
                 )
+        return inferred_radio_answers
 
     def submit(self, button_info: FormField) -> None:
         page = self.browser_session.page()
-        scope = field_scope(page, button_info)
+        scope = self._field_scope(page, button_info)
         submit_button_locator = locate_by_accessible_name(
             scope,
             button_info.accessible_name,
             "button",
         )
         expect(submit_button_locator).to_be_visible(timeout=5000)
+        form_action = submit_button_locator.evaluate(
+            "button => button.hasAttribute('formaction')"
+            " ? button.formAction : button.form?.action"
+        )
+        if form_action and not is_greenhouse_board_url(
+            form_action, hosts=GREENHOUSE_SUBMISSION_HOSTS
+        ):
+            raise ApplicationDestinationError("The form submits outside Greenhouse.")
 
         # locator.click() waits for actionability and navigations, but a Greenhouse
         # form may submit through fetch/XHR. Start listening before clicking so the
@@ -508,7 +637,9 @@ class GreenHouseApplier(BaseApplier):
         )
 
     def ensure_on_application_page(self, browser_session: BrowserSession) -> None:
-        page_inspection = inspect_page(browser_session.page())
+        page = browser_session.page()
+        require_greenhouse_document(page)
+        page_inspection = inspect_page(page, allow_document=is_greenhouse_board_url)
         application_ready = agent_check_application_ready(
             OpenAILLMProvider().get_model(), page_inspection
         )
@@ -530,6 +661,7 @@ class GreenHouseApplier(BaseApplier):
                 expect(application_page_control).to_be_visible(timeout=5000)
                 application_page_control.click()
                 time.sleep(3)
+                require_greenhouse_document(page)
             else:
                 raise IncompleteApplicationError(
                     "Current page is not the application page, and no link or button to the "
@@ -542,14 +674,26 @@ class GreenHouseApplier(BaseApplier):
             self.open_application_page(browser_session)
             time.sleep(3)
 
+            inferred_radio_answers = None
             try:
                 self.ensure_on_application_page(browser_session)
                 self.playwright_apply(browser_session)
+            except ApplicationDestinationError:
+                raise
             except IncompleteApplicationError as e:
                 get_logger().warning("Incomplete application detected", error=str(e))
-                self.llm_assist_incomplete_application(browser_session)
+                inferred_radio_answers = self.llm_assist_incomplete_application(browser_session)
 
-            page_inspection = inspect_page(browser_session.page())
+            page_inspection = inspect_page(
+                browser_session.page(), allow_document=is_greenhouse_board_url
+            )
+            incorrect_radio_groups = self._incorrect_radio_groups(
+                page_inspection.form_fields, inferred_radio_answers
+            )
+            if incorrect_radio_groups:
+                raise IncompleteApplicationError(
+                    f"Radio answers could not be verified: {list(incorrect_radio_groups.values())}"
+                )
             submit_button = next(
                 (
                     field

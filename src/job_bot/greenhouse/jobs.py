@@ -334,5 +334,5 @@ class GreenhouseJobSyncService:
             company_name=board.company_name or board.token,
             job_location=str(location_name).strip(),
             jd_summary=summary,
-            date_posted=_parse_datetime(raw_job.get("updated_at")),
+            date_posted=_parse_datetime(raw_job.get("first_published")),
         )

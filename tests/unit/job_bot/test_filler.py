@@ -8,6 +8,7 @@ from job_bot.data.schemas import FormField
 def test_greenhouse_filler_uses_the_active_page(monkeypatch) -> None:
     locator = Mock()
     page = Mock()
+    page.url = "https://job-boards.greenhouse.io/example/jobs/123"
     browser_session = Mock()
     browser_session.page.return_value = page
     field = FormField(
@@ -28,7 +29,7 @@ def test_greenhouse_filler_uses_the_active_page(monkeypatch) -> None:
         Mock(return_value=visible_assertion),
     )
 
-    filler = GreenHouseApplier(Mock(), Mock(), "https://example.com/apply")
+    filler = GreenHouseApplier(Mock(), Mock(), page.url)
     filler.browser_session = browser_session
 
     (filler.fill(field, "Zizheng"))
@@ -46,7 +47,7 @@ def test_greenhouse_filler_uses_the_inspected_child_frame(monkeypatch) -> None:
         name="greenhouse",
     )
     page = Mock()
-    page.url = "https://company.example/jobs/123"
+    page.url = "https://job-boards.greenhouse.io/example/jobs/123"
     page.frames = [SimpleNamespace(url=page.url, name=""), child_frame]
     browser_session = Mock()
     browser_session.page.return_value = page
@@ -67,7 +68,7 @@ def test_greenhouse_filler_uses_the_inspected_child_frame(monkeypatch) -> None:
         "job_bot.applier.greenhouse_applier.expect",
         Mock(return_value=SimpleNamespace(to_be_visible=Mock())),
     )
-    filler = GreenHouseApplier(Mock(), Mock(), "https://company.example/jobs/123")
+    filler = GreenHouseApplier(Mock(), Mock(), page.url)
     filler.browser_session = browser_session
 
     filler.fill(field, "Zizheng")

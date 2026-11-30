@@ -141,6 +141,7 @@ def test_to_playwright_locator_prefers_role_and_accessible_name() -> None:
 def test_fill_combobox_returns_rendered_selected_value(monkeypatch) -> None:
     locator = Mock()
     page = Mock()
+    page.url = "https://job-boards.greenhouse.io/example/jobs/123"
     page.get_by_role.return_value = locator
     browser_session = SimpleNamespace(page=Mock(return_value=page))
     select_option = Mock()
