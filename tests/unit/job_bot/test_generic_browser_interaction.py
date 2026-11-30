@@ -6,6 +6,7 @@ from job_bot.tool_set.generic_browser_interaction import (
     build_generic_job_application_tools,
     inspect_page_elements,
     read_combobox_value,
+    to_playwright_locator,
 )
 
 
@@ -120,6 +121,23 @@ def test_read_combobox_value_reads_rendered_selection_not_search_input() -> None
     locator.input_value.assert_not_called()
 
 
+def test_to_playwright_locator_prefers_role_and_accessible_name() -> None:
+    page = Mock()
+    expected = Mock()
+    page.get_by_role.return_value = expected
+
+    result = to_playwright_locator(
+        page,
+        role="combobox",
+        label="Country*",
+        name="Country",
+    )
+
+    assert result is expected
+    page.get_by_role.assert_called_once_with("combobox", name="Country")
+    page.get_by_label.assert_not_called()
+
+
 def test_fill_combobox_returns_rendered_selected_value(monkeypatch) -> None:
     locator = Mock()
     page = Mock()
@@ -143,11 +161,13 @@ def test_fill_combobox_returns_rendered_selected_value(monkeypatch) -> None:
 
     result = fill_combobox.invoke(
         {
-            "locator_suggestion": {"role": "combobox", "name": "Country"},
             "option_value": "Canada +1",
+            "role": "combobox",
+            "name": "Country",
         }
     )
 
     assert result == "Canada +1"
     select_option.assert_called_once_with(page, locator, "Canada +1")
     read_value.assert_called_once_with(locator)
+    assert "locator_suggestion" not in fill_combobox.args_schema.model_fields

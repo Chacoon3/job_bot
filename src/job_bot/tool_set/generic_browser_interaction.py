@@ -3,8 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from langchain_community.tools import BaseTool, tool
-from playwright.async_api import Page
-from playwright.sync_api import Locator
+from playwright.sync_api import Locator, Page
 from pydantic import BaseModel, Field
 
 from job_bot.data.schemas import ApplicationFileSet, DropdownSnapshot
@@ -41,32 +40,25 @@ class HtmlOption(BaseModel):
     disabled: bool = False
 
 
-class LocatorSuggestion(BaseModel):
+def to_playwright_locator(
+    page: Page,
+    *,
+    role: str | None = None,
+    label: str | None = None,
+    name: str | None = None,
+) -> Locator:
+    """Build a semantic Playwright locator from plain string arguments.
+
+    ``name`` is the accessible name used with ``role``. A role/name pair is
+    preferred over a label, followed by a role without an accessible name.
     """
-    A locator suggestion, ordered from semantic to structural.
-    When locating an element, always prefer to use all the information available.
-    """
-
-    model_config = {"exclude": {"to_playwright_locator"}}
-
-    role: str | None = None
-    label: str | None = None
-    name: str | None = None
-
-    def to_playwright_locator(self, page: Page) -> Locator:
-        # role + accessible name is the strongest combination.
-        if self.role is not None and self.name is not None:
-            return page.get_by_role(self.role, name=self.name)
-
-        # A label directly identifies its associated form control.
-        if self.label is not None:
-            return page.get_by_label(self.label)
-
-        # Role without a name is still useful, though potentially non-unique.
-        if self.role is not None:
-            return page.get_by_role(self.role)
-
-        raise ValueError("LocatorSuggestion contains no usable locator information")
+    if role is not None and name is not None:
+        return page.get_by_role(role, name=name)
+    if label is not None:
+        return page.get_by_label(label)
+    if role is not None:
+        return page.get_by_role(role)
+    raise ValueError("At least one of role or label must be provided")
 
 
 def read_combobox_value(locator: Locator) -> str:
@@ -924,10 +916,14 @@ def build_generic_job_application_tools(
         ),
     )
     @wrap_tool_error
-    def get_combobox_options(locator_suggestion: LocatorSuggestion) -> DropdownSnapshot:
+    def get_combobox_options(
+        role: str | None = None,
+        label: str | None = None,
+        name: str | None = None,
+    ) -> DropdownSnapshot:
 
         page = browser_session.page()
-        locator = locator_suggestion.to_playwright_locator(page)
+        locator = to_playwright_locator(page, role=role, label=label, name=name)
         return extract_dropdown_options(page, locator)
 
     @tool(
@@ -938,10 +934,15 @@ def build_generic_job_application_tools(
         ),
     )
     @wrap_tool_error
-    def fill_text_input(locator_suggestion: LocatorSuggestion, text: str) -> str:
+    def fill_text_input(
+        text: str,
+        role: str | None = None,
+        label: str | None = None,
+        name: str | None = None,
+    ) -> str:
 
         page = browser_session.page()
-        locator = locator_suggestion.to_playwright_locator(page)
+        locator = to_playwright_locator(page, role=role, label=label, name=name)
         locator.click()  # Focus the input
         locator.clear()  # Clear any existing text
         locator.fill(text)
@@ -958,10 +959,15 @@ def build_generic_job_application_tools(
         ),
     )
     @wrap_tool_error
-    def fill_combobox(locator_suggestion: LocatorSuggestion, option_value: str) -> str:
+    def fill_combobox(
+        option_value: str,
+        role: str | None = None,
+        label: str | None = None,
+        name: str | None = None,
+    ) -> str:
 
         page = browser_session.page()
-        locator = locator_suggestion.to_playwright_locator(page)
+        locator = to_playwright_locator(page, role=role, label=label, name=name)
         select_dropdown_option(page, locator, option_value)
         current_value = read_combobox_value(locator)
         return current_value
